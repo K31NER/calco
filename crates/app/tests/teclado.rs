@@ -199,7 +199,7 @@ fn se_maneja_con_el_teclado() {
     // La hoja se construye al dibujar.
     v.request_redraw();
     let mut lienzo = vec![PremultipliedRgbaColor::default(); 364 * 500];
-    v.draw_if_needed(|r| drop(r.render(&mut lienzo, 364)));
+    v.draw_if_needed(|r| _ = r.render(&mut lienzo, 364));
     slint::platform::update_timers_and_animations();
     tecla("n".into());
     assert_eq!((g.get_nombre().as_str(), dicho().len()), ("n", 0));
