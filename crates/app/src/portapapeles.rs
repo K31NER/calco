@@ -171,7 +171,7 @@ fn archivos() -> Option<Vec<PathBuf>> {
 }
 
 fn de_utf16(b: &[u8]) -> String {
-    let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    let u: Vec<u16> = b.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|c| *c != 0).collect();
     String::from_utf16_lossy(&u)
 }
 
