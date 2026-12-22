@@ -26,7 +26,8 @@ imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo,
   con lo que devuelve toda la memoria.
 - **Conversor**: imágenes, audio y HTML a otros formatos con Filee, si está instalado.
 - **Dos diseños**, Lista y Foco, en tema claro u oscuro y tres tamaños.
-- **Win + V** o el atajo que elijas. Si usas Win + V, se puede devolver a Windows desde Ajustes.
+- **Win + V** o el atajo que elijas, sin permisos de administrador ni cambios en Windows: al cerrar Calco, Win + V
+  vuelve a ser el de Windows.
 - **Privado**: no registra lo que las aplicaciones marcan como confidencial y solo usa internet para descargar los
   modelos.
 
