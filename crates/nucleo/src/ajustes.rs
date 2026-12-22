@@ -1,17 +1,11 @@
 //! Lo que se elige en Ajustes, guardado en `ajustes.json`.
 
-use std::{
-    fs,
-    io::{self, ErrorKind, Write},
-    path::Path,
-    thread,
-    time::Duration,
-};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{Apertura, historial::apartar};
+use crate::{Apertura, archivo, historial::apartar};
 
 const ARCHIVO: &str = "ajustes.json";
 
@@ -71,7 +65,7 @@ impl Ajustes {
     /// no se deja leer, falla: seguir con otros valores borraría historial de más.
     pub fn leer(carpeta: &Path) -> Result<(Ajustes, Apertura)> {
         let ruta = carpeta.join(ARCHIVO);
-        let Some(contenido) = leer_con_paciencia(&ruta).context("no se pudieron leer los ajustes")? else {
+        let Some(contenido) = archivo::leer(&ruta).context("no se pudieron leer los ajustes")? else {
             return Ok((Ajustes::default(), Apertura::Normal));
         };
         let Ok(mut a) = serde_json::from_slice::<Ajustes>(&contenido) else {
@@ -86,37 +80,16 @@ impl Ajustes {
         Ok((a, Apertura::Normal))
     }
 
-    /// Escribe en un temporal y luego lo cambia por el bueno: nunca queda a medias.
     pub fn guardar(&self, carpeta: &Path) -> Result<()> {
-        let temporal = carpeta.join("ajustes.json.nuevo");
-        let escribir = |json: Vec<u8>| {
-            let mut f = fs::File::create(&temporal)?;
-            f.write_all(&json)?;
-            // Sin esto, un corte de luz puede dejar el nombre bueno con el archivo vacío.
-            f.sync_all()
-        };
-        escribir(serde_json::to_vec_pretty(self)?).context("no se pudieron guardar los ajustes")?;
-        fs::rename(&temporal, carpeta.join(ARCHIVO)).context("no se pudieron guardar los ajustes")
-    }
-}
-
-/// `None` si no existe. Un antivirus o una copia de seguridad pueden tenerlo abierto un
-/// momento: se insiste durante un segundo.
-fn leer_con_paciencia(ruta: &Path) -> io::Result<Option<Vec<u8>>> {
-    let mut intentos = 0;
-    loop {
-        match fs::read(ruta) {
-            Ok(b) => return Ok(Some(b)),
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) if intentos == 20 => return Err(e),
-            Err(_) => thread::sleep(Duration::from_millis(50)),
-        }
-        intentos += 1;
+        archivo::escribir(&carpeta.join(ARCHIVO), &serde_json::to_vec_pretty(self)?)
+            .context("no se pudieron guardar los ajustes")
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use tempfile::TempDir;
 

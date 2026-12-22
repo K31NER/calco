@@ -226,6 +226,8 @@ impl Vista {
             fijado: f.fijado,
             con_miniatura: f.miniatura.is_some(),
             disponible: f.disponible,
+            guardable: matches!(f.tipo, Tipo::Texto | Tipo::Comando | Tipo::Enlace | Tipo::Html),
+            acciones: slint::ModelRc::default(),
             y,
             alto,
         };

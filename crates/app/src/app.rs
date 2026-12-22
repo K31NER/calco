@@ -3,6 +3,8 @@
 //! Todo ocurre en el hilo de la ventana. Los demás hilos (portapapeles, atajo, bandeja)
 //! solo mandan avisos con [`en_la_ventana`].
 
+mod carpetas;
+
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -11,7 +13,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use calco_nucleo::{Ajustes, Apertura, Atajo, Historial, Nuevo, limpiar, limpiar_ahora, miniatura};
+use calco_nucleo::{
+    Ajustes, Apertura, Atajo, Elemento, Guardados, Historial, Nuevo, limpiar, limpiar_ahora, miniatura,
+};
 use slint::{
     ComponentHandle, Timer, TimerMode,
     winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
@@ -58,6 +62,10 @@ pub struct App {
     carpeta: PathBuf,
     historial: RefCell<Historial>,
     ajustes: RefCell<Ajustes>,
+    guardados: RefCell<Guardados>,
+    /// La carpeta abierta en Guardados.
+    abierta: Cell<Option<u32>>,
+    pendiente_hoja: RefCell<carpetas::Pendiente>,
     vigia: RefCell<Option<Vigia>>,
     escucha: RefCell<Option<Escucha>>,
     destino: Cell<Destino>,
@@ -72,6 +80,7 @@ pub struct App {
 pub fn correr(carpeta: PathBuf) -> Result<()> {
     let (historial, apertura) = Historial::abrir(&carpeta)?;
     let (ajustes, apertura_ajustes) = Ajustes::leer(&carpeta)?;
+    let (guardados, apertura_guardados) = Guardados::abrir(&carpeta)?;
     ventana::preparar_slint()?;
     let ui = Principal::new()?;
     sistema::quitar_entrada_directa();
@@ -83,6 +92,9 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
         carpeta,
         historial: RefCell::new(historial),
         ajustes: RefCell::new(ajustes),
+        guardados: RefCell::new(guardados),
+        abierta: Cell::default(),
+        pendiente_hoja: RefCell::default(),
         vigia: RefCell::default(),
         escucha: RefCell::default(),
         destino: Cell::default(),
@@ -98,7 +110,12 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
         let nombre = apartada.file_name().unwrap_or_default().to_string_lossy().into_owned();
         app.contar(format!("Los ajustes estaban dañados: revísalos. Los anteriores siguen en {nombre}"));
     }
+    if let Apertura::Recuperada { apartada } = apertura_guardados {
+        let nombre = apartada.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        app.contar(format!("Los guardados estaban dañados: volvió la última copia. El archivo sigue en {nombre}"));
+    }
     app.conectar();
+    app.conectar_carpetas();
     let _frente = pegar::recordar_frente();
     APP.set(Some(app.clone()));
 
@@ -154,9 +171,21 @@ impl App {
             );
         });
         ui.on_buscar(con!(|app, _texto| {
+            if app.ui.get_pestana() == 1 {
+                app.ui.global::<crate::ui::Guardados>().set_elegido(0);
+                app.refrescar_carpetas();
+                app.ui.invoke_al_principio();
+                return;
+            }
             app.ui.set_elegido(0);
             app.refrescar();
             app.ui.invoke_mostrar_elegido();
+        }));
+        ui.on_cambio_seccion(con!(|app| {
+            // Cada sección busca en lo suyo.
+            app.ui.set_busca("".into());
+            app.refrescar();
+            app.refrescar_carpetas();
         }));
         ui.on_cerrar(con!(|app| app.cerrar()));
         ui.window().on_winit_window_event(con!(|app, _ventana, evento| {
@@ -246,6 +275,7 @@ impl App {
         self.con_foco.set(false);
         self.ui.set_busca("".into());
         self.refrescar();
+        self.refrescar_carpetas();
         let ajustes = self.ajustes.borrow().clone();
         let donde = sistema::sitio(ajustes.tamano);
         let (x, y) = donde.0;
@@ -281,12 +311,15 @@ impl App {
     }
 
     fn pegar(&self, id: i64) {
-        let copiado = self
-            .historial
-            .borrow()
-            .elemento(id)
-            .and_then(|e| portapapeles::escribir(&e.context("ese elemento ya no está")?));
-        if let Err(e) = copiado {
+        let e = self.historial.borrow().elemento(id).and_then(|e| e.context("ese elemento ya no está"));
+        match e {
+            Ok(e) => self.pegar_elemento(&e),
+            Err(e) => self.contar(format!("{e:#}")),
+        }
+    }
+
+    fn pegar_elemento(&self, e: &Elemento) {
+        if let Err(e) = portapapeles::escribir(e) {
             return self.contar(format!("{e:#}"));
         }
         // Al ceder el foco, la ventana no debe cerrarse sola: si no se pudo pegar, avisa.
@@ -347,6 +380,7 @@ impl App {
         }
     }
 
+    /// Al arrancar y cada hora.
     fn limpiar(&self) {
         self.intentar(|a| {
             let mut ajustes = a.ajustes.borrow().clone();
@@ -356,6 +390,9 @@ impl App {
             }
             hecho.map(drop)
         });
+        if let Err(e) = self.guardados.borrow().copia_del_dia(sistema::ahora()) {
+            self.contar(format!("{e:#}"));
+        }
     }
 
     fn limpiar_ahora(&self) {

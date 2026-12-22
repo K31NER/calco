@@ -2,11 +2,13 @@ import { Tema } from "tema.slint";
 import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
 import { Acciones, Listado } from "listado.slint";
 import { Menu, Opciones, PaginaAjustes } from "ajustes.slint";
+import { Casilla, Guardados, PaginaGuardados } from "guardados.slint";
 
-export { Acciones, Fila, Opciones, Tema }
+export { Acciones, Casilla, Fila, Guardados, Opciones, Tema }
 
 component Buscador inherits Rectangle {
     in property <bool> foco;
+    in property <string> pista;
     in-out property <string> texto <=> entrada.text;
     out property <bool> con-foco: entrada.has-focus;
     callback cambiado(string);
@@ -33,7 +35,7 @@ component Buscador inherits Rectangle {
             Text {
                 x: 0;
                 visible: entrada.text == "";
-                text: "Buscar en lo copiado";
+                text: root.pista;
                 color: Tema.texto3;
                 font-size: entrada.font-size;
             }
@@ -66,14 +68,27 @@ export component Principal inherits Window {
     pure callback es-letra(string) -> bool;
     callback buscar(string);
     callback cerrar();
+    // Al pasar a otra sección.
+    callback cambio-seccion();
+    property <int> hoja: Guardados.hoja;
+    changed hoja => {
+        if (self.hoja == 0) {
+            buscador.focus();
+        }
+    }
 
     public function preparar() {
         root.menu = false;
         root.aviso = "";
-        root.pestana = 0;
+        Guardados.menu = false;
         listado.elegido = 0;
         listado.al-principio();
-        buscador.focus();
+        // Lo que se estaba escribiendo no se pierde por mirar otra ventana.
+        if (Guardados.hoja != 1 && Guardados.hoja != 2) {
+            Guardados.hoja = 0;
+            root.pestana = 0;
+            buscador.focus();
+        }
     }
     public function avisar(t: string) {
         root.aviso = t;
@@ -82,6 +97,9 @@ export component Principal inherits Window {
     }
     public function mostrar-elegido() {
         listado.elegir(listado.elegido);
+    }
+    public function al-principio() {
+        guardados.al-principio();
     }
 
     title: "Calco";
@@ -111,12 +129,54 @@ export component Principal inherits Window {
                 if (root.menu) {
                     root.menu = false;
                     pagina.enfocar-selector();
+                } else if (Guardados.menu) {
+                    Guardados.menu = false;
+                    buscador.focus();
+                } else if (root.pestana == 1 && Guardados.hoja != 0) {
+                    Guardados.hoja = 0;
                 } else {
                     root.cerrar();
                 }
                 return accept;
             }
-            if (root.menu || root.preguntar || root.pestana != 0) {
+            if (root.menu || root.preguntar || root.pestana == 2) {
+                return reject;
+            }
+            if (root.pestana == 1) {
+                if (Guardados.hoja != 0 || Guardados.menu) {
+                    return reject;
+                }
+                if (e.text == Key.DownArrow) {
+                    guardados.bajar();
+                    return accept;
+                }
+                if (e.text == Key.UpArrow) {
+                    guardados.subir();
+                    return accept;
+                }
+                if (e.text == Key.Return && (buscador.con-foco || teclas.has-focus)) {
+                    guardados.entrar();
+                    return accept;
+                }
+                // Con algo escrito, estas son del buscador.
+                if (root.busca == "") {
+                    if (e.text == Key.LeftArrow) {
+                        guardados.lado(-1);
+                        return accept;
+                    }
+                    if (e.text == Key.RightArrow) {
+                        guardados.lado(1);
+                        return accept;
+                    }
+                    if (e.text == Key.Backspace) {
+                        Guardados.atras();
+                        return accept;
+                    }
+                    if (e.text == Key.Delete) {
+                        guardados.borrar();
+                        return accept;
+                    }
+                }
                 return reject;
             }
             if (e.text == Key.DownArrow) {
@@ -157,7 +217,7 @@ export component Principal inherits Window {
         }
         // Lo que nadie ha usado: si es una letra, se busca.
         key-pressed(e) => {
-            if (root.pestana == 0 && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
+            if (root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
                 buscador.focus();
                 root.busca += e.text;
                 root.buscar(root.busca);
@@ -169,7 +229,7 @@ export component Principal inherits Window {
         VerticalLayout {
             // Cabecera de Foco: una sola fila.
             cabecera := Rectangle {
-                height: root.foco ? 53px : root.pestana == 0 ? 97px : 55px;
+                height: root.foco ? 53px : root.pestana != 2 ? 97px : 55px;
                 Rectangle {
                     y: parent.height - 1px;
                     height: root.foco ? 1px : 0px;
@@ -179,11 +239,13 @@ export component Principal inherits Window {
                     con-texto: !root.foco;
                     x: root.foco ? parent.width - self.width - 8px : 11px;
                     y: root.foco ? 8px : 11px;
-                    width: root.foco ? 72px : parent.width - 22px;
+                    width: root.foco ? 105px : parent.width - 22px;
                     pestana <=> root.pestana;
                     cambiada => {
                         root.menu = false;
-                        if (root.pestana == 0) {
+                        Guardados.menu = false;
+                        root.cambio-seccion();
+                        if (root.pestana != 2) {
                             buscador.focus();
                         } else {
                             teclas.focus();
@@ -191,14 +253,15 @@ export component Principal inherits Window {
                     }
                 }
                 buscador := Buscador {
-                    visible: root.pestana == 0;
+                    visible: root.pestana != 2;
                     foco: root.foco;
+                    pista: root.pestana == 1 ? "Buscar en guardados" : "Buscar en lo copiado";
                     x: root.foco ? 12px : 11px;
                     y: root.foco ? 8px : 56px;
                     width: root.foco ? parent.width - pestanas.width - 30px : parent.width - 22px;
                     cambiado(t) => { root.buscar(t); }
                 }
-                if root.foco && root.pestana == 1: Text {
+                if root.foco && root.pestana == 2: Text {
                     x: 14px;
                     y: 8px;
                     height: 36px;
@@ -219,8 +282,15 @@ export component Principal inherits Window {
                     foco: root.foco;
                     buscando: root.busca != "";
                 }
-                pagina := PaginaAjustes {
+                guardados := PaginaGuardados {
                     visible: root.pestana == 1;
+                    width: 100%;
+                    height: 100%;
+                    buscando: root.busca != "";
+                    enfocar-buscador => { buscador.focus(); }
+                }
+                pagina := PaginaAjustes {
+                    visible: root.pestana == 2;
                     width: 100%;
                     height: 100%;
                     menu <=> root.menu;

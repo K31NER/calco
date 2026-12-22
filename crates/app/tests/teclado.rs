@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use calco_app::{
-    ui::{Acciones, Fila, Principal},
+    ui::{Acciones, Casilla, Fila, Guardados, Principal},
     ventana::Vista,
 };
 use calco_nucleo::{Elemento, Tipo};
@@ -105,6 +105,62 @@ fn se_maneja_con_el_teclado() {
     }
     tecla("z".into());
     assert_eq!(dicho(), ["buscar z"]);
+
+    // Guardados: dos carpetas por fila y, debajo, los textos.
+    let g = ui.global::<Guardados>();
+    let casillas = |ids: &[i32]| {
+        let v: Vec<_> = ids.iter().map(|&id| Casilla { id, nombre: "x".into(), ..Casilla::default() }).collect();
+        ModelRc::new(VecModel::from(v))
+    };
+    g.set_carpetas(casillas(&[1, 2, 3]));
+    g.set_textos(casillas(&[10, 11]));
+    g.on_abrir(apuntar("abrir"));
+    g.on_pegar(apuntar("pegar guardado"));
+    let h = hecho.clone();
+    g.on_atras(move || h.borrow_mut().push("atrás".into()));
+    let h = hecho.clone();
+    g.on_borrar(move |carpeta, id| h.borrow_mut().push(format!("borrar {carpeta} {id}")));
+    let h = hecho.clone();
+    g.on_aceptar(move || h.borrow_mut().push("aceptar".into()));
+    ui.set_busca("".into());
+    ui.set_pestana(1);
+    for (t, esperado) in [
+        (Key::RightArrow, 1),
+        (Key::LeftArrow, 0),
+        (Key::DownArrow, 2),
+        (Key::DownArrow, 3),
+        (Key::DownArrow, 4),
+        (Key::DownArrow, 4),
+        (Key::UpArrow, 3),
+        (Key::UpArrow, 2),
+        (Key::UpArrow, 0),
+    ] {
+        tecla(t.into());
+        assert_eq!(g.get_elegido(), esperado);
+    }
+    tecla(Key::Return.into());
+    tecla(Key::Delete.into());
+    tecla(Key::Backspace.into());
+    g.set_elegido(4);
+    tecla(Key::Return.into());
+    assert_eq!(dicho(), ["abrir 1", "borrar true 1", "atrás", "pegar guardado 11"]);
+
+    // Escribiendo un texto, las teclas son del texto; Esc deja la hoja sin cerrar Calco.
+    g.set_hoja(2);
+    v.draw_if_needed(|_| {});
+    slint::platform::update_timers_and_animations();
+    tecla("l".into());
+    tecla("s".into());
+    tecla(Key::Return.into());
+    tecla(Key::Backspace.into());
+    assert_eq!(g.get_contenido(), "ls");
+    bajar(Key::Control.into());
+    tecla(Key::Return.into());
+    subir(Key::Control.into());
+    assert_eq!(dicho(), ["aceptar"]);
+    tecla(Key::Escape.into());
+    assert_eq!((g.get_hoja(), dicho().len()), (0, 0));
+    ui.set_pestana(0);
 
     tecla(Key::Escape.into());
     assert_eq!(dicho(), ["cerrar"]);

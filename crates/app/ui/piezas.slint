@@ -1,5 +1,11 @@
 import { Tema } from "tema.slint";
 
+export struct Opcion {
+    valor: string,
+    nombre: string,
+    nota: string,
+}
+
 export struct Fila {
     id: int,
     icono: int,
@@ -11,14 +17,12 @@ export struct Fila {
     fijado: bool,
     con-miniatura: bool,
     disponible: bool,
+    // Los textos se pueden guardar en una carpeta.
+    guardable: bool,
+    // Lo que se puede hacer con él, según lo que sea.
+    acciones: [Opcion],
     y: length,
     alto: length,
-}
-
-export struct Opcion {
-    valor: string,
-    nombre: string,
-    nota: string,
 }
 
 export component Icono inherits Image {
@@ -84,6 +88,7 @@ export component Boton inherits Pulsable {
     in property <string> texto;
     in property <image> icono;
     in property <bool> principal;
+    in property <length> margen: 10px;
     nombre: texto;
     height: 29px;
     horizontal-stretch: 0;
@@ -94,8 +99,8 @@ export component Boton inherits Pulsable {
             : root.encima ? Tema.borde : Tema.capa2;
         opacity: root.activo ? 1 : 0.4;
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
+            padding-left: root.margen;
+            padding-right: root.margen;
             spacing: 6px;
             alignment: center;
             if root.icono.width > 0: VerticalLayout {
@@ -185,7 +190,7 @@ export component Segmentos inherits Rectangle {
     }
 }
 
-// Copiado y Ajustes. Con texto en Lista, solo con icono en Foco.
+// Las tres secciones. Con texto en Lista, solo con icono en Foco.
 export component Pestanas inherits Rectangle {
     in property <bool> con-texto;
     in-out property <int> pestana;
@@ -199,6 +204,7 @@ export component Pestanas inherits Rectangle {
             texto: "Copiado";
             icono: @image-url("iconos/clipboard.svg");
             letra: root.con-texto ? 13px : 0px;
+            margen: 5px;
             horizontal-stretch: 1;
             elegido: root.pestana == 0;
             pulsado => {
@@ -207,13 +213,26 @@ export component Pestanas inherits Rectangle {
             }
         }
         Segmento {
-            texto: "Ajustes";
-            icono: @image-url("iconos/settings.svg");
+            texto: "Guardados";
+            icono: @image-url("iconos/folder.svg");
             letra: root.con-texto ? 13px : 0px;
+            margen: 5px;
             horizontal-stretch: 1;
             elegido: root.pestana == 1;
             pulsado => {
                 root.pestana = 1;
+                root.cambiada();
+            }
+        }
+        Segmento {
+            texto: "Ajustes";
+            icono: @image-url("iconos/settings.svg");
+            letra: root.con-texto ? 13px : 0px;
+            margen: 5px;
+            horizontal-stretch: 1;
+            elegido: root.pestana == 2;
+            pulsado => {
+                root.pestana = 2;
                 root.cambiada();
             }
         }

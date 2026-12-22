@@ -5,6 +5,9 @@ export global Acciones {
     callback pegar(int);
     callback fijar(int);
     callback borrar(int);
+    callback guardar(int);
+    // Sacar texto, traducir, convertir…
+    callback hacer(int, string);
     // Se pide solo al enseñar la fila, para no tener todas las imágenes en memoria.
     pure callback miniatura(int) -> image;
 }
@@ -27,24 +30,37 @@ component Miniatura inherits Rectangle {
 // Lo que se puede hacer con el elegido.
 component Botones inherits HorizontalLayout {
     in property <Fila> fila;
-    spacing: 6px;
-    alignment: start;
+    // En Lista, la tarjeta ya tiene su chincheta.
+    in property <bool> con-fijar;
+    spacing: 4px;
     Boton {
         texto: "Pegar";
         principal: true;
-        icono: @image-url("iconos/copy.svg");
+        margen: 9px;
         activo: root.fila.disponible;
         pulsado => { Acciones.pegar(root.fila.id); }
     }
-    Boton {
-        texto: root.fila.fijado ? "Quitar" : "Fijar";
-        nombre: root.fila.fijado ? "Dejar de fijar" : "Fijar";
+    for a in root.fila.acciones: Boton {
+        texto: a.nombre;
+        margen: 8px;
+        activo: root.fila.disponible;
+        pulsado => { Acciones.hacer(root.fila.id, a.valor); }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    if root.fila.guardable: BotonIcono {
+        icono: @image-url("iconos/folder.svg");
+        nombre: "Guardar en una carpeta";
+        pulsado => { Acciones.guardar(root.fila.id); }
+    }
+    if root.con-fijar: BotonIcono {
         icono: @image-url("iconos/pin.svg");
+        nombre: root.fila.fijado ? "Dejar de fijar" : "Fijar";
+        marcado: root.fila.fijado;
         pulsado => { Acciones.fijar(root.fila.id); }
     }
-    Boton {
-        texto: "Borrar";
+    BotonIcono {
         icono: @image-url("iconos/trash-2.svg");
+        nombre: "Borrar";
         pulsado => { Acciones.borrar(root.fila.id); }
     }
 }
@@ -157,6 +173,7 @@ component Tarjeta inherits Rectangle {
         }
         if root.elegida: HorizontalLayout {
             padding-left: 10px;
+            padding-right: 9px;
             Botones { fila: root.fila; }
         }
     }
@@ -285,7 +302,10 @@ export component Listado inherits Rectangle {
                         }
                     }
                 }
-                Botones { fila: detalle.fila; }
+                Botones {
+                    fila: detalle.fila;
+                    con-fijar: true;
+                }
             }
         }
     }

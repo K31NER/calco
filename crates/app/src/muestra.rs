@@ -1,15 +1,16 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|ajustes|menu|dias|pregunta|aviso] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|dias|pregunta|aviso] [archivo.png]`
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::Result;
-use calco_nucleo::{Ajustes, Elemento, Limpieza, Tipo};
+use calco_nucleo::{Ajustes, Elemento, Guardados, Limpieza, Tipo};
 use slint::ComponentHandle;
 
 use crate::{
+    estante,
     ui::{Acciones, Principal},
     ventana::{self, Vista},
 };
@@ -47,6 +48,55 @@ fn ejemplos(miniatura: Option<PathBuf>) -> Vec<Elemento> {
     textos.into_iter().enumerate().map(elemento).collect()
 }
 
+/// Las carpetas del prototipo, en una carpeta temporal que se borra al terminar.
+fn guardados(ui: &Principal, hay: &impl Fn(&str) -> bool) -> Result<()> {
+    let d = std::env::temp_dir().join(format!("calco-muestra-{}", std::process::id()));
+    let hecho = (|| {
+        let (mut g, _) = Guardados::abrir(&d)?;
+        let dev = g.crear_carpeta(None, "Dev", 4, "terminal")?;
+        let trabajo = g.crear_carpeta(None, "Trabajo", 2, "briefcase")?;
+        let prompts = g.crear_carpeta(None, "Prompts", 5, "book")?;
+        for (n, c, i) in [("Python", 4, "python"), ("Rust", 0, "rust"), ("Docker", 3, "docker"), ("Git", 0, "git")] {
+            g.crear_carpeta(Some(dev), n, c, i)?;
+        }
+        g.poner_texto(prompts, "Revisar código", "Revisa este cambio y dime solo los errores reales.")?;
+        g.poner_texto(trabajo, "Saludo de correo", "Buenos días, quedo atento a sus comentarios.")?;
+        for (t, c) in [
+            ("Levantar y reconstruir", "docker compose up -d --build"),
+            ("Ver registros", "docker compose logs -f"),
+            ("Espacio ocupado", "docker system df"),
+        ] {
+            g.poner_texto(dev, t, c)?;
+        }
+        estante::preparar(ui);
+        let dentro = hay("carpeta") || hay("texto");
+        estante::poner(ui, &g, dentro.then_some(dev), "");
+        estante::poner_destinos(ui, &g, None);
+        anyhow::Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&d);
+    hecho?;
+    let p = ui.global::<crate::ui::Guardados>();
+    p.set_color(3);
+    p.set_icono("docker".into());
+    for (que, hoja, titulo) in [
+        ("guardados", 0, ""),
+        ("carpeta", 0, ""),
+        ("nueva", 1, "Carpeta nueva"),
+        ("texto", 2, "Texto nuevo"),
+        ("destino", 3, "Guardar en…"),
+        ("borrar", 4, "¿Borrar «Dev»?"),
+    ] {
+        if hay(que) {
+            ui.set_pestana(1);
+            p.set_titulo(titulo.into());
+            p.set_pregunta("Se borrarán también los 3 textos que contiene.".into());
+            p.set_hoja(hoja);
+        }
+    }
+    Ok(())
+}
+
 pub fn correr(args: &[String]) -> Result<()> {
     ventana::preparar_slint()?;
     let ui = Principal::new()?;
@@ -72,7 +122,8 @@ pub fn correr(args: &[String]) -> Result<()> {
     vista.vestir(&ajustes);
     ui.invoke_preparar();
     ui.set_elegido(2);
-    ui.set_pestana(i32::from(hay("ajustes") || hay("menu") || hay("dias")));
+    ui.set_pestana(if hay("ajustes") || hay("menu") || hay("dias") { 2 } else { 0 });
+    guardados(&ui, &hay)?;
     ui.set_menu(hay("menu"));
     ui.set_preguntar(hay("pregunta"));
     if hay("aviso") {

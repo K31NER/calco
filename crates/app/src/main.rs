@@ -23,6 +23,10 @@ fn main() -> ExitCode {
             .and_then(|d| correr(PathBuf::from(d).join("Calco"))),
     };
     let Err(e) = hecho else { return ExitCode::SUCCESS };
+    if args.first().is_some_and(|a| a == "--muestra") {
+        eprintln!("calco: {e:#}");
+        return ExitCode::FAILURE;
+    }
     let texto: Vec<u16> = format!("Calco no pudo arrancar.\n\n{e:#}").encode_utf16().chain([0]).collect();
     unsafe { MessageBoxW(std::ptr::null_mut(), texto.as_ptr(), w!("Calco"), MB_OK | MB_ICONERROR) };
     ExitCode::FAILURE
