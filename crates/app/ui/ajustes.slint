@@ -1,0 +1,268 @@
+import { Tema } from "tema.slint";
+import { Boton, Icono, Opcion, Segmentos, Selector } from "piezas.slint";
+
+export global Opciones {
+    in property <string> diseno: "foco";
+    in property <string> tema: "windows";
+    in property <string> tamano: "m";
+    in property <string> limpieza: "dia";
+    in property <int> dias: 3;
+    in property <string> atajo: "winv";
+    callback cambiar(string, string);
+    callback limpiar();
+    callback abrir-windows();
+
+    out property <[Opcion]> limpiezas: [
+        { valor: "apagar", nombre: "Al apagar", nota: "Cada vez que apagas el equipo" },
+        { valor: "dia", nombre: "Cada día", nota: "Borra lo de más de 24 horas" },
+        { valor: "dias", nombre: "Cada varios días", nota: "Tú eliges, hasta una semana" },
+    ];
+}
+
+component Grupo inherits Rectangle {
+    border-radius: 11px;
+    background: Tema.capa;
+    VerticalLayout { @children }
+}
+
+component Renglon inherits Rectangle {
+    in property <string> nombre;
+    in property <bool> primero;
+    in property <bool> nota;
+    min-height: 44px;
+    if !root.primero: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Tema.borde;
+    }
+    HorizontalLayout {
+        padding: 7px;
+        padding-left: 11px;
+        padding-right: 9px;
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            text: root.nombre;
+            color: root.nota ? Tema.texto3 : Tema.texto;
+            font-size: root.nota ? 12px : 13.5px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+export component PaginaAjustes inherits Rectangle {
+    in-out property <bool> menu;
+    // Dónde abrir el menú, en coordenadas de la ventana.
+    out property <length> menu-x: boton-limpieza.absolute-position.x + boton-limpieza.width;
+    out property <length> menu-y: boton-limpieza.absolute-position.y + boton-limpieza.height + 5px;
+    public function enfocar-selector() {
+        boton-limpieza.focus();
+    }
+    clip: true;
+    Flickable {
+        x: 11px;
+        width: parent.width - 22px;
+        height: parent.height;
+        interactive: false;
+        content-width: self.width;
+        content-height: max(self.height, contenido.preferred-height);
+        flicked => { root.menu = false; }
+        contenido := VerticalLayout {
+            alignment: start;
+            width: 100%;
+            padding-top: 11px;
+            padding-bottom: 11px;
+            spacing: 9px;
+            Grupo {
+                Renglon {
+                    primero: true;
+                    nombre: "Diseño";
+                    Segmentos {
+                        opciones: [{ valor: "lista", nombre: "Lista" }, { valor: "foco", nombre: "Foco" }];
+                        valor: Opciones.diseno;
+                        elegir(v) => { Opciones.cambiar("diseno", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Tema";
+                    Segmentos {
+                        opciones: [
+                            { valor: "windows", nombre: "Windows" },
+                            { valor: "oscuro", nombre: "Oscuro" },
+                            { valor: "claro", nombre: "Claro" },
+                        ];
+                        valor: Opciones.tema;
+                        elegir(v) => { Opciones.cambiar("tema", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Tamaño";
+                    Segmentos {
+                        opciones: [{ valor: "s", nombre: "S" }, { valor: "m", nombre: "M" }, { valor: "l", nombre: "L" }];
+                        valor: Opciones.tamano;
+                        elegir(v) => { Opciones.cambiar("tamano", v); }
+                    }
+                }
+            }
+            Grupo {
+                Renglon {
+                    primero: true;
+                    nombre: "Limpiar lo copiado";
+                    boton-limpieza := Selector {
+                        nombre: "Limpiar lo copiado: " + self.texto;
+                        texto: Opciones.limpieza == "apagar" ? "Al apagar" : Opciones.limpieza == "dia" ? "Cada día" : "Cada varios días";
+                        abierto: root.menu;
+                        pulsado => { root.menu = !root.menu; }
+                    }
+                }
+                if Opciones.limpieza == "dias": Renglon {
+                    nombre: "Borrar tras";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Boton {
+                            texto: "−";
+                            nombre: "Menos días";
+                            activo: Opciones.dias > 2;
+                            pulsado => { Opciones.cambiar("dias", Opciones.dias - 1); }
+                        }
+                        Text {
+                            width: 50px;
+                            text: Opciones.dias + " días";
+                            color: Tema.texto;
+                            font-size: 13px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        Boton {
+                            texto: "+";
+                            nombre: "Más días";
+                            activo: Opciones.dias < 7;
+                            pulsado => { Opciones.cambiar("dias", Opciones.dias + 1); }
+                        }
+                    }
+                }
+                Renglon {
+                    nota: true;
+                    nombre: "Los fijados no se borran.";
+                    Boton {
+                        texto: "Limpiar ahora";
+                        principal: true;
+                        pulsado => { Opciones.limpiar(); }
+                    }
+                }
+            }
+            Grupo {
+                Renglon {
+                    primero: true;
+                    nombre: "Atajo";
+                    Segmentos {
+                        opciones: [{ valor: "winv", nombre: "Win + V" }, { valor: "ctrlaltv", nombre: "Ctrl + Alt + V" }];
+                        valor: Opciones.atajo;
+                        elegir(v) => { Opciones.cambiar("atajo", v); }
+                    }
+                }
+                Renglon {
+                    nota: true;
+                    nombre: "Windows sigue guardando su propio historial.";
+                    Boton {
+                        texto: "Cambiarlo";
+                        nombre: "Abrir la configuración del portapapeles de Windows";
+                        pulsado => { Opciones.abrir-windows(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// El menú propio, dibujado por encima de todo.
+export component Menu inherits Rectangle {
+    in property <[Opcion]> opciones;
+    in property <string> valor;
+    property <int> marcada;
+    callback elegir(string);
+    callback cerrar();
+    width: 236px;
+    height: caja.preferred-height;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: Tema.borde;
+    background: Tema.menu;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000057;
+    forward-focus: teclas;
+    init => {
+        root.marcada = root.valor == root.opciones[0].valor ? 0 : root.valor == root.opciones[1].valor ? 1 : 2;
+        teclas.focus();
+    }
+    teclas := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow) {
+                root.marcada = mod(root.marcada + 1, root.opciones.length);
+            } else if (e.text == Key.UpArrow) {
+                root.marcada = mod(root.marcada + root.opciones.length - 1, root.opciones.length);
+            } else if (e.text == Key.Return || e.text == " ") {
+                root.elegir(root.opciones[root.marcada].valor);
+            } else {
+                root.cerrar();
+            }
+            return accept;
+        }
+    }
+    caja := VerticalLayout {
+        padding: 5px;
+        for o[i] in root.opciones: Rectangle {
+            height: 47px;
+            border-radius: 9px;
+            background: i == root.marcada ? Tema.capa2 : transparent;
+            accessible-role: list-item;
+            accessible-label: o.nombre;
+            TouchArea {
+                mouse-cursor: pointer;
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.marcada = i;
+                    }
+                }
+                clicked => { root.elegir(o.valor); }
+            }
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: o.nombre;
+                        color: Tema.texto;
+                        font-size: 13.5px;
+                        font-weight: 500;
+                    }
+                    Text {
+                        text: o.nota;
+                        color: Tema.texto3;
+                        font-size: 12px;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Icono {
+                        lado: 15px;
+                        source: @image-url("iconos/check.svg");
+                        colorize: Tema.acento;
+                        visible: o.valor == root.valor;
+                    }
+                }
+            }
+        }
+    }
+}

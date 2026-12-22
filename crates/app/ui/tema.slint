@@ -1,0 +1,20 @@
+// Colores de los dos temas, tomados del prototipo.
+export global Tema {
+    in property <bool> oscuro: true;
+
+    out property <color> texto: oscuro ? #f3f3f4 : #1a1b1e;
+    out property <color> texto2: oscuro ? #b3b5ba : #52555c;
+    out property <color> texto3: oscuro ? #8d9097 : #6b6e76;
+    out property <color> pagina: oscuro ? #17181a : #ffffff;
+    // Deja ver el acrílico de Windows por debajo.
+    out property <color> ventana: oscuro ? #242529d6 : #fafafbdb;
+    out property <color> capa: oscuro ? #ffffff11 : #0000000b;
+    out property <color> capa2: oscuro ? #ffffff1f : #00000016;
+    out property <color> borde: oscuro ? #ffffff1a : #0000001a;
+    out property <color> campo: oscuro ? #0000003d : #ffffffcc;
+    out property <color> menu: oscuro ? #303136 : #ffffff;
+    // La marca, #E4572E, aclarada u oscurecida para que se lea sobre cada fondo.
+    out property <color> acento: oscuro ? #ea7c5c : #b64625;
+
+    out property <string> mono: "Cascadia Mono";
+}

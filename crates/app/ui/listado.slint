@@ -1,0 +1,290 @@
+import { Tema } from "tema.slint";
+import { Barra, Boton, BotonIcono, Fila, Icono, IconoTipo } from "piezas.slint";
+
+export global Acciones {
+    callback pegar(int);
+    callback fijar(int);
+    callback borrar(int);
+    // Se pide solo al enseñar la fila, para no tener todas las imágenes en memoria.
+    pure callback miniatura(int) -> image;
+}
+
+component Miniatura inherits Rectangle {
+    in property <int> id;
+    width: 74px;
+    height: 44px;
+    border-radius: 6px;
+    clip: true;
+    background: Tema.capa2;
+    Image {
+        width: 100%;
+        height: 100%;
+        image-fit: cover;
+        source: Acciones.miniatura(root.id);
+    }
+}
+
+// Lo que se puede hacer con el elegido.
+component Botones inherits HorizontalLayout {
+    in property <Fila> fila;
+    spacing: 6px;
+    alignment: start;
+    Boton {
+        texto: "Pegar";
+        principal: true;
+        icono: @image-url("iconos/copy.svg");
+        activo: root.fila.disponible;
+        pulsado => { Acciones.pegar(root.fila.id); }
+    }
+    Boton {
+        texto: root.fila.fijado ? "Quitar" : "Fijar";
+        nombre: root.fila.fijado ? "Dejar de fijar" : "Fijar";
+        icono: @image-url("iconos/pin.svg");
+        pulsado => { Acciones.fijar(root.fila.id); }
+    }
+    Boton {
+        texto: "Borrar";
+        icono: @image-url("iconos/trash-2.svg");
+        pulsado => { Acciones.borrar(root.fila.id); }
+    }
+}
+
+// Una línea por elemento, como en el diseño Foco.
+component Linea inherits Rectangle {
+    in property <Fila> fila;
+    in property <bool> elegida;
+    in property <bool> encima;
+    property <color> tinta: elegida ? Tema.pagina : Tema.texto;
+    property <color> tenue: elegida ? Tema.pagina : Tema.texto3;
+    border-radius: 8px;
+    background: elegida ? Tema.acento : encima ? Tema.capa : transparent;
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            IconoTipo {
+                tipo: root.fila.icono;
+                colorize: root.tenue;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            text: root.fila.texto;
+            color: root.tinta;
+            overflow: elide;
+            vertical-alignment: center;
+            font-family: root.fila.mono ? Tema.mono : "";
+            font-size: root.fila.mono ? 12.5px : 13.5px;
+        }
+        if root.fila.fijado: VerticalLayout {
+            alignment: center;
+            Icono {
+                lado: 12px;
+                source: @image-url("iconos/pin.svg");
+                colorize: root.elegida ? Tema.pagina : Tema.acento;
+            }
+        }
+        Text {
+            text: root.fila.tiempo;
+            color: root.tenue;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Una tarjeta por elemento, como en el diseño Lista.
+component Tarjeta inherits Rectangle {
+    in property <Fila> fila;
+    in property <bool> elegida;
+    in property <bool> encima;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: elegida ? Tema.borde : transparent;
+    background: elegida || encima ? Tema.capa2 : Tema.capa;
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            height: root.fila.alto;
+            padding: 9px;
+            padding-left: 10px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: start;
+                if root.fila.con-miniatura: Miniatura { id: root.fila.id; }
+                if !root.fila.con-miniatura: Rectangle {
+                    width: 16px;
+                    height: 18px;
+                    IconoTipo {
+                        tipo: root.fila.icono;
+                        colorize: Tema.texto3;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    min-width: 0;
+                    vertical-stretch: 1;
+                    text: root.fila.muestra;
+                    color: Tema.texto;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    font-family: root.fila.mono ? Tema.mono : "";
+                    font-size: root.fila.mono ? 12.5px : 13.5px;
+                }
+                Text {
+                    text: root.fila.detalle;
+                    color: Tema.texto3;
+                    font-size: 12px;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                BotonIcono {
+                    icono: @image-url("iconos/pin.svg");
+                    nombre: root.fila.fijado ? "Dejar de fijar" : "Fijar";
+                    marcado: root.fila.fijado;
+                    pulsado => { Acciones.fijar(root.fila.id); }
+                }
+            }
+        }
+        if root.elegida: HorizontalLayout {
+            padding-left: 10px;
+            Botones { fila: root.fila; }
+        }
+    }
+}
+
+export component Listado inherits Rectangle {
+    in property <[Fila]> filas;
+    in-out property <int> elegido;
+    in property <bool> foco;
+    in property <bool> buscando;
+    // Lo que crece la tarjeta elegida para enseñar sus botones.
+    property <length> extra: foco ? 0px : 39px;
+    property <Fila> ultima: filas[filas.length - 1];
+    property <length> total: filas.length == 0 ? 0px : ultima.y + ultima.alto + extra;
+
+    public function elegir(i: int) {
+        if (root.filas.length > 0) {
+            root.elegido = clamp(i, 0, root.filas.length - 1);
+            root.a-la-vista();
+        }
+    }
+    public function a-la-vista() {
+        if (root.elegido < root.filas.length) {
+            if (root.filas[root.elegido].y < -zona.content-y) {
+                zona.content-y = -root.filas[root.elegido].y;
+            } else if (root.filas[root.elegido].y + root.filas[root.elegido].alto + root.extra > -zona.content-y + zona.height) {
+                zona.content-y = zona.height - root.filas[root.elegido].y - root.filas[root.elegido].alto - root.extra;
+            }
+        }
+    }
+    public function al-principio() {
+        zona.content-y = 0px;
+    }
+
+    if root.filas.length == 0: Text {
+        width: parent.width - 48px;
+        text: root.buscando ? "Nada copiado coincide con esa búsqueda." : "Aquí no hay nada todavía. Lo que copies aparecerá en esta lista.";
+        color: Tema.texto3;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            zona := Flickable {
+                x: root.foco ? 7px : 11px;
+                y: root.foco ? 7px : 0px;
+                width: parent.width - 2 * self.x;
+                height: parent.height - self.y - 7px;
+                content-width: self.width;
+                content-height: max(self.height, root.total);
+                interactive: false;
+                for f[i] in root.filas: Rectangle {
+                    x: 0;
+                    y: f.y + (i > root.elegido ? root.extra : 0px);
+                    width: zona.width;
+                    height: f.alto + (i == root.elegido ? root.extra : 0px);
+                    // Solo se construye lo que se ve.
+                    if self.y + self.height > -zona.content-y && self.y < -zona.content-y + zona.height: Rectangle {
+                        opacity: f.disponible ? 1 : 0.45;
+                        raton := TouchArea {
+                            clicked => {
+                                root.elegido = i;
+                                root.a-la-vista();
+                            }
+                            double-clicked => {
+                                if (f.disponible) {
+                                    Acciones.pegar(f.id);
+                                }
+                            }
+                        }
+                        if root.foco: Linea {
+                            fila: f;
+                            elegida: i == root.elegido;
+                            encima: raton.has-hover;
+                        }
+                        if !root.foco: Tarjeta {
+                            fila: f;
+                            elegida: i == root.elegido;
+                            encima: raton.has-hover;
+                        }
+                    }
+                }
+            }
+            Barra {
+                x: parent.width - 6px;
+                y: 4px;
+                height: parent.height - 8px;
+                desplazado: -zona.content-y;
+                total: root.total;
+            }
+        }
+        if root.foco && root.elegido < root.filas.length: detalle := Rectangle {
+            property <Fila> fila: root.filas[root.elegido];
+            background: Tema.capa;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Tema.borde;
+            }
+            VerticalLayout {
+                padding: 11px;
+                spacing: 9px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    if detalle.fila.con-miniatura: Miniatura { id: detalle.fila.id; }
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 2px;
+                        Text {
+                            min-width: 0;
+                            max-height: 76px;
+                            text: detalle.fila.muestra;
+                            color: Tema.texto;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            font-family: detalle.fila.mono ? Tema.mono : "";
+                            font-size: detalle.fila.mono ? 12.5px : 13.5px;
+                        }
+                        Text {
+                            text: detalle.fila.disponible ? detalle.fila.detalle : "El archivo ya no está donde se copió";
+                            color: Tema.texto3;
+                            font-size: 12px;
+                        }
+                    }
+                }
+                Botones { fila: detalle.fila; }
+            }
+        }
+    }
+}

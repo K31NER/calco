@@ -1,0 +1,390 @@
+//! Lo que enseña la ventana: filas, medidas y ajustes.
+
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use anyhow::Result;
+use calco_nucleo::{Ajustes, Atajo, Diseno, Elemento, Limpieza, Tamano, Tema, Tipo};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::{
+    ComponentHandle,
+    winit_030::{WinitWindowAccessor, winit::platform::windows::WindowAttributesExtWindows},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::HWND, Graphics::Dwm::*, System::Registry::*, UI::Controls::MARGINS, UI::WindowsAndMessaging::*,
+    },
+    w,
+};
+
+use crate::ui::{self, Principal};
+
+/// Un elemento listo para enseñar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fila {
+    pub id: i64,
+    pub tipo: Tipo,
+    /// En un renglón.
+    pub texto: String,
+    /// Con sus saltos de línea, para el detalle.
+    pub muestra: String,
+    /// Debajo del texto: medidas y tiempo.
+    pub detalle: String,
+    pub tiempo: String,
+    pub mono: bool,
+    pub fijado: bool,
+    pub miniatura: Option<PathBuf>,
+    /// Falso si el archivo original ya no está.
+    pub disponible: bool,
+}
+
+pub fn fila(e: &Elemento, ahora: i64) -> Fila {
+    let muestra = match (e.tipo, e.rutas.len()) {
+        (Tipo::Imagen, _) => "Imagen".into(),
+        (_, 0 | 1) => e.texto.trim().replace('\r', ""),
+        (_, n) => format!("{n} archivos: {}", e.texto.replace('\n', ", ")),
+    };
+    let tiempo = hace(e.copiado, ahora);
+    Fila {
+        id: e.id,
+        tipo: e.tipo,
+        texto: recortar(&muestra.split_whitespace().collect::<Vec<_>>().join(" "), 200),
+        muestra: recortar(&muestra, 600),
+        detalle: match e.medidas {
+            Some((ancho, alto)) => format!("{ancho} × {alto}, {tiempo}"),
+            None => tiempo.clone(),
+        },
+        tiempo,
+        mono: e.tipo == Tipo::Comando,
+        fijado: e.fijado,
+        miniatura: e.miniatura.clone(),
+        disponible: e.rutas.iter().chain(&e.imagen).all(|r| esta(r)),
+    }
+}
+
+/// Las rutas de red no se miran: si el servidor no responde, la ventana se quedaría parada.
+fn esta(r: &Path) -> bool {
+    r.as_os_str().to_string_lossy().starts_with(r"\\") || r.exists()
+}
+
+fn recortar(t: &str, max: usize) -> String {
+    match t.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &t[..i]),
+        None => t.into(),
+    }
+}
+
+/// Cuánto hace que se copió.
+pub fn hace(copiado: i64, ahora: i64) -> String {
+    let min = (ahora - copiado).max(0) / 60_000;
+    match (min, min / 60, min / (24 * 60)) {
+        (0, _, _) => "Ahora".into(),
+        (m, 0, _) => format!("{m} min"),
+        (_, h, 0) => format!("{h} h"),
+        (_, _, 1) => "Ayer".into(),
+        (_, _, d) => format!("{d} días"),
+    }
+}
+
+/// Ancho y alto de la ventana, en puntos.
+pub fn lados(t: Tamano) -> (f32, f32) {
+    match t {
+        Tamano::S => (320.0, 430.0),
+        Tamano::M => (364.0, 500.0),
+        Tamano::L => (410.0, 580.0),
+    }
+}
+
+/// Posición y alto de cada fila, en puntos, sin contar las acciones de la elegida.
+pub fn medidas(filas: &[Fila], d: Diseno, t: Tamano) -> Vec<(f32, f32)> {
+    const HUECO: f32 = 6.0;
+    let mut y = 0.0;
+    let ancho_texto = lados(t).0 - 96.0;
+    filas
+        .iter()
+        .map(|f| {
+            let letra = if f.mono { 7.4 } else { 6.6 };
+            let dos_renglones = f.muestra.contains('\n') || f.muestra.chars().count() as f32 * letra > ancho_texto;
+            let (alto, hueco) = match d {
+                Diseno::Foco => (33.0, 0.0),
+                Diseno::Lista if f.miniatura.is_some() => (62.0, HUECO),
+                Diseno::Lista if dos_renglones => (76.0, HUECO),
+                Diseno::Lista => (57.0, HUECO),
+            };
+            let desde = y;
+            y += alto + hueco;
+            (desde, alto)
+        })
+        .collect()
+}
+
+/// Aplica una opción elegida en Ajustes. Falso si no existe.
+pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
+    match (clave, valor) {
+        ("diseno", "lista") => a.diseno = Diseno::Lista,
+        ("diseno", "foco") => a.diseno = Diseno::Foco,
+        ("tema", "windows") => a.tema = Tema::Windows,
+        ("tema", "oscuro") => a.tema = Tema::Oscuro,
+        ("tema", "claro") => a.tema = Tema::Claro,
+        ("tamano", "s") => a.tamano = Tamano::S,
+        ("tamano", "m") => a.tamano = Tamano::M,
+        ("tamano", "l") => a.tamano = Tamano::L,
+        ("limpieza", "apagar") => a.limpieza = Limpieza::AlApagar,
+        ("limpieza", "dia") => a.limpieza = Limpieza::CadaDia,
+        ("limpieza", "dias") => a.limpieza = Limpieza::CadaDias(3),
+        ("dias", n) => match n.parse::<u8>() {
+            Ok(n) => a.limpieza = Limpieza::CadaDias(n.clamp(2, 7)),
+            Err(_) => return false,
+        },
+        ("atajo", "winv") => a.atajo = Some(Atajo::WinV),
+        ("atajo", "ctrlaltv") => a.atajo = Some(Atajo::CtrlAltV),
+        _ => return false,
+    }
+    true
+}
+
+/// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
+pub fn preparar_slint() -> Result<()> {
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|a| a.with_skip_taskbar(true).with_transparent(true))
+        .select()?;
+    Ok(())
+}
+
+/// Lleva los datos del núcleo a la ventana.
+pub struct Vista {
+    ui: slint::Weak<Principal>,
+    filas: Rc<RefCell<Vec<Fila>>>,
+    ajustes: RefCell<Ajustes>,
+}
+
+impl Vista {
+    pub fn nueva(ui: &Principal) -> Vista {
+        let filas: Rc<RefCell<Vec<Fila>>> = Rc::default();
+        let f = filas.clone();
+        ui.global::<ui::Acciones>().on_miniatura(move |id| {
+            let ruta = f.borrow().iter().find(|f| f.id == i64::from(id)).and_then(|f| f.miniatura.clone());
+            ruta.and_then(|r| slint::Image::load_from_path(&r).ok()).unwrap_or_default()
+        });
+        // Slint manda las teclas especiales como caracteres de control o de uso privado.
+        ui.on_es_letra(|t| {
+            t.chars().next().is_some_and(|c| !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c))
+        });
+        Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default() }
+    }
+
+    /// Cambia los elementos que se ven. Conserva cuál está elegido mientras quepa.
+    pub fn poner(&self, elementos: Vec<Elemento>, ahora: i64) {
+        *self.filas.borrow_mut() = elementos.iter().map(|e| fila(e, ahora)).collect();
+        self.colocar();
+    }
+
+    fn colocar(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let (filas, a) = (self.filas.borrow(), self.ajustes.borrow());
+        let de = |(f, (y, alto)): (&Fila, (f32, f32))| ui::Fila {
+            id: f.id as i32,
+            icono: f.tipo as i32,
+            texto: (&f.texto).into(),
+            muestra: (&f.muestra).into(),
+            detalle: (&f.detalle).into(),
+            tiempo: (&f.tiempo).into(),
+            mono: f.mono,
+            fijado: f.fijado,
+            con_miniatura: f.miniatura.is_some(),
+            disponible: f.disponible,
+            y,
+            alto,
+        };
+        let modelo: Vec<ui::Fila> = filas.iter().zip(medidas(&filas, a.diseno, a.tamano)).map(de).collect();
+        let ultimo = modelo.len().saturating_sub(1) as i32;
+        ui.set_filas(slint::ModelRc::new(slint::VecModel::from(modelo)));
+        ui.set_elegido(ui.get_elegido().clamp(0, ultimo));
+    }
+
+    pub fn poner_ajustes(&self, a: &Ajustes) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        *self.ajustes.borrow_mut() = a.clone();
+        let o = ui.global::<ui::Opciones>();
+        o.set_diseno(if a.diseno == Diseno::Lista { "lista" } else { "foco" }.into());
+        o.set_tema(match a.tema {
+            Tema::Windows => "windows".into(),
+            Tema::Oscuro => "oscuro".into(),
+            Tema::Claro => "claro".into(),
+        });
+        o.set_tamano(match a.tamano {
+            Tamano::S => "s".into(),
+            Tamano::M => "m".into(),
+            Tamano::L => "l".into(),
+        });
+        let (limpieza, dias) = match a.limpieza {
+            Limpieza::AlApagar => ("apagar", 3),
+            Limpieza::CadaDia => ("dia", 3),
+            Limpieza::CadaDias(d) => ("dias", d),
+        };
+        o.set_limpieza(limpieza.into());
+        o.set_dias(dias.into());
+        o.set_atajo(match a.atajo {
+            Some(Atajo::WinV) => "winv".into(),
+            Some(Atajo::CtrlAltV) => "ctrlaltv".into(),
+            None => "".into(),
+        });
+        let (ancho, alto) = lados(a.tamano);
+        ui.set_ancho(ancho);
+        ui.set_alto(alto);
+        ui.global::<ui::Tema>().set_oscuro(oscuro(a.tema));
+        self.colocar();
+    }
+
+    /// Bordes redondeados, fondo acrílico y sin los botones de Windows. Con la ventana ya creada.
+    pub fn vestir(&self, a: &Ajustes) {
+        let Some(h) = self.ui.upgrade().and_then(|ui| hwnd(&ui)) else { return };
+        let poner = |atributo: i32, valor: i32| unsafe {
+            DwmSetWindowAttribute(h, atributo as u32, (&raw const valor).cast(), size_of::<i32>() as u32);
+        };
+        unsafe {
+            // Sin esto asoman los botones de cerrar y ampliar por debajo del acrílico.
+            SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !(WS_SYSMENU as isize));
+            let todo = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            DwmExtendFrameIntoClientArea(h, &todo);
+        }
+        poner(DWMWA_USE_IMMERSIVE_DARK_MODE, oscuro(a.tema).into());
+        poner(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
+        poner(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW);
+    }
+}
+
+pub fn hwnd(ui: &Principal) -> Option<HWND> {
+    ui.window()
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
+            _ => None,
+        })
+        .flatten()
+}
+
+fn oscuro(t: Tema) -> bool {
+    match t {
+        Tema::Oscuro => true,
+        Tema::Claro => false,
+        Tema::Windows => {
+            let (mut claro, mut n) = (0u32, 4u32);
+            let r = unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                    w!("AppsUseLightTheme"),
+                    RRF_RT_REG_DWORD,
+                    std::ptr::null_mut(),
+                    (&raw mut claro).cast(),
+                    &mut n,
+                )
+            };
+            // Si no se puede saber, Windows viene en claro.
+            r == 0 && claro == 0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: i64 = 60_000;
+    const H: i64 = 60 * MIN;
+
+    fn elemento(tipo: Tipo, texto: &str) -> Elemento {
+        Elemento {
+            id: 7,
+            tipo,
+            texto: texto.into(),
+            html: None,
+            imagen: None,
+            miniatura: None,
+            medidas: None,
+            rutas: vec![],
+            fijado: false,
+            copiado: 0,
+        }
+    }
+
+    #[test]
+    fn hace_en_palabras() {
+        for (ms, t) in [
+            (-5, "Ahora"),
+            (59_999, "Ahora"),
+            (MIN, "1 min"),
+            (59 * MIN + 59_000, "59 min"),
+            (H, "1 h"),
+            (23 * H + 59 * MIN, "23 h"),
+            (24 * H, "Ayer"),
+            (47 * H, "Ayer"),
+            (48 * H, "2 días"),
+            (3 * 24 * H, "3 días"),
+        ] {
+            assert_eq!(hace(1000, 1000 + ms), t, "{ms}");
+        }
+    }
+
+    #[test]
+    fn la_fila_de_una_imagen() {
+        let e = Elemento { medidas: Some((1077, 595)), ..elemento(Tipo::Imagen, "") };
+        let f = fila(&e, 4 * MIN);
+        assert_eq!((f.texto.as_str(), f.detalle.as_str(), f.tiempo.as_str()), ("Imagen", "1077 × 595, 4 min", "4 min"));
+    }
+
+    #[test]
+    fn la_fila_de_un_texto_cabe_en_un_renglon() {
+        let f = fila(&elemento(Tipo::Comando, "\r\n  cargo test\r\n\tcargo   build "), 0);
+        assert_eq!((f.texto.as_str(), f.detalle.as_str(), f.mono), ("cargo test cargo build", "Ahora", true));
+        assert_eq!(f.muestra, "cargo test\n\tcargo   build");
+        let f = fila(&elemento(Tipo::Texto, &"ñ".repeat(5000)), 0);
+        assert!(f.texto.chars().count() <= 201 && f.muestra.chars().count() <= 601 && !f.mono);
+    }
+
+    #[test]
+    fn varios_archivos_se_cuentan() {
+        let mut e = elemento(Tipo::Archivo, "a.txt\nb.txt");
+        e.rutas = vec!["C:/a.txt".into(), "C:/b.txt".into()];
+        assert_eq!(fila(&e, 0).texto, "2 archivos: a.txt, b.txt");
+    }
+
+    #[test]
+    fn un_archivo_que_ya_no_existe() {
+        let d = tempfile::TempDir::new().unwrap();
+        let ruta = d.path().join("nota.m4a");
+        let e = Elemento { rutas: vec![ruta.clone()], ..elemento(Tipo::Audio, "nota.m4a") };
+        assert!(!fila(&e, 0).disponible);
+        std::fs::write(&ruta, "x").unwrap();
+        assert!(fila(&e, 0).disponible);
+        assert!(fila(&elemento(Tipo::Texto, "a"), 0).disponible);
+    }
+
+    #[test]
+    fn las_filas_no_se_pisan() {
+        let corta = fila(&elemento(Tipo::Texto, "corta"), 0);
+        let larga = fila(&elemento(Tipo::Texto, &"palabra ".repeat(20)), 0);
+        let filas = [corta, larga];
+        assert_eq!(medidas(&filas, Diseno::Foco, Tamano::M), [(0.0, 33.0), (33.0, 33.0)]);
+        let l = medidas(&filas, Diseno::Lista, Tamano::M);
+        assert!(l[1].0 > l[0].0 + l[0].1 && l[1].1 > l[0].1, "{l:?}");
+    }
+
+    #[test]
+    fn cada_opcion_cambia_su_ajuste() {
+        let mut a = Ajustes::default();
+        for (c, v) in [("diseno", "lista"), ("tema", "claro"), ("tamano", "l"), ("limpieza", "dias"), ("dias", "9")] {
+            assert!(cambiar(&mut a, c, v), "{c}");
+        }
+        assert_eq!((a.diseno, a.tema, a.tamano), (Diseno::Lista, Tema::Claro, Tamano::L));
+        assert_eq!(a.limpieza, Limpieza::CadaDias(7));
+        assert!(cambiar(&mut a, "limpieza", "apagar") && cambiar(&mut a, "atajo", "ctrlaltv"));
+        assert_eq!((a.limpieza, a.atajo), (Limpieza::AlApagar, Some(Atajo::CtrlAltV)));
+        let antes = a.clone();
+        assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
+        assert_eq!(a, antes);
+    }
+}

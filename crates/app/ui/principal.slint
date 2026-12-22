@@ -1,0 +1,324 @@
+import { Tema } from "tema.slint";
+import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
+import { Acciones, Listado } from "listado.slint";
+import { Menu, Opciones, PaginaAjustes } from "ajustes.slint";
+
+export { Acciones, Fila, Opciones, Tema }
+
+component Buscador inherits Rectangle {
+    in property <bool> foco;
+    in-out property <string> texto <=> entrada.text;
+    out property <bool> con-foco: entrada.has-focus;
+    callback cambiado(string);
+    forward-focus: entrada;
+    height: foco ? 36px : 33px;
+    border-radius: 9px;
+    border-width: foco ? 0px : 1px;
+    border-color: entrada.has-focus ? Tema.acento : Tema.borde;
+    background: foco ? transparent : Tema.campo;
+    HorizontalLayout {
+        padding-left: root.foco ? 0px : 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icono {
+                source: @image-url("iconos/search.svg");
+                colorize: Tema.texto3;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                x: 0;
+                visible: entrada.text == "";
+                text: "Buscar en lo copiado";
+                color: Tema.texto3;
+                font-size: entrada.font-size;
+            }
+            entrada := TextInput {
+                width: 100%;
+                single-line: true;
+                color: Tema.texto;
+                font-size: root.foco ? 15px : 13.5px;
+                vertical-alignment: center;
+                accessible-label: "Buscar";
+                edited => { root.cambiado(self.text); }
+            }
+        }
+    }
+}
+
+export component Principal inherits Window {
+    in property <[Fila]> filas;
+    in-out property <int> elegido <=> listado.elegido;
+    in-out property <string> busca <=> buscador.texto;
+    in-out property <int> pestana;
+    in property <length> ancho: 364px;
+    in property <length> alto: 500px;
+    in-out property <bool> preguntar;
+    property <bool> foco: Opciones.diseno == "foco";
+    in-out property <bool> menu;
+    in-out property <string> aviso;
+
+    // Si una tecla escribe algo (y no es Tab, F5…).
+    pure callback es-letra(string) -> bool;
+    callback buscar(string);
+    callback cerrar();
+
+    public function preparar() {
+        root.menu = false;
+        root.aviso = "";
+        root.pestana = 0;
+        listado.elegido = 0;
+        listado.al-principio();
+        buscador.focus();
+    }
+    public function avisar(t: string) {
+        root.aviso = t;
+        reloj.running = false;
+        reloj.running = true;
+    }
+    public function mostrar-elegido() {
+        listado.elegir(listado.elegido);
+    }
+
+    title: "Calco";
+    icon: @image-url("../../../assets/icono.png");
+    no-frame: true;
+    always-on-top: true;
+    background: Tema.ventana;
+    width: ancho;
+    height: alto;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13.5px;
+    forward-focus: teclas;
+
+    reloj := Timer {
+        interval: 2.6s;
+        running: false;
+        triggered => {
+            root.aviso = "";
+            self.running = false;
+        }
+    }
+
+    teclas := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.menu) {
+                    root.menu = false;
+                    pagina.enfocar-selector();
+                } else {
+                    root.cerrar();
+                }
+                return accept;
+            }
+            if (root.menu || root.preguntar || root.pestana != 0) {
+                return reject;
+            }
+            if (e.text == Key.DownArrow) {
+                listado.elegir(listado.elegido + 1);
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                listado.elegir(listado.elegido - 1);
+                return accept;
+            }
+            if (e.text == Key.PageDown) {
+                listado.elegir(listado.elegido + 8);
+                return accept;
+            }
+            if (e.text == Key.PageUp) {
+                listado.elegir(listado.elegido - 8);
+                return accept;
+            }
+            if (listado.elegido >= root.filas.length) {
+                return reject;
+            }
+            if (e.modifiers.control && (e.text == "p" || e.text == "P")) {
+                Acciones.fijar(root.filas[listado.elegido].id);
+                return accept;
+            }
+            if (e.text == Key.Delete && root.busca == "") {
+                Acciones.borrar(root.filas[listado.elegido].id);
+                return accept;
+            }
+            // Con el foco en un botón, Enter es para el botón.
+            if (e.text == Key.Return && (buscador.con-foco || teclas.has-focus)) {
+                if (root.filas[listado.elegido].disponible) {
+                    Acciones.pegar(root.filas[listado.elegido].id);
+                }
+                return accept;
+            }
+            return reject;
+        }
+        // Lo que nadie ha usado: si es una letra, se busca.
+        key-pressed(e) => {
+            if (root.pestana == 0 && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
+                buscador.focus();
+                root.busca += e.text;
+                root.buscar(root.busca);
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Cabecera de Foco: una sola fila.
+            cabecera := Rectangle {
+                height: root.foco ? 53px : root.pestana == 0 ? 97px : 55px;
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: root.foco ? 1px : 0px;
+                    background: Tema.borde;
+                }
+                pestanas := Pestanas {
+                    con-texto: !root.foco;
+                    x: root.foco ? parent.width - self.width - 8px : 11px;
+                    y: root.foco ? 8px : 11px;
+                    width: root.foco ? 72px : parent.width - 22px;
+                    pestana <=> root.pestana;
+                    cambiada => {
+                        root.menu = false;
+                        if (root.pestana == 0) {
+                            buscador.focus();
+                        } else {
+                            teclas.focus();
+                        }
+                    }
+                }
+                buscador := Buscador {
+                    visible: root.pestana == 0;
+                    foco: root.foco;
+                    x: root.foco ? 12px : 11px;
+                    y: root.foco ? 8px : 56px;
+                    width: root.foco ? parent.width - pestanas.width - 30px : parent.width - 22px;
+                    cambiado(t) => { root.buscar(t); }
+                }
+                if root.foco && root.pestana == 1: Text {
+                    x: 14px;
+                    y: 8px;
+                    height: 36px;
+                    text: "Ajustes";
+                    color: Tema.texto;
+                    font-size: 16px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                listado := Listado {
+                    visible: root.pestana == 0;
+                    width: 100%;
+                    height: 100%;
+                    filas: root.filas;
+                    foco: root.foco;
+                    buscando: root.busca != "";
+                }
+                pagina := PaginaAjustes {
+                    visible: root.pestana == 1;
+                    width: 100%;
+                    height: 100%;
+                    menu <=> root.menu;
+                }
+            }
+        }
+
+        if root.menu: TouchArea {
+            clicked => { root.menu = false; }
+            scroll-event(e) => {
+                root.menu = false;
+                return accept;
+            }
+            Menu {
+                x: clamp(pagina.menu-x - self.width, 8px, root.width - self.width - 8px);
+                y: min(pagina.menu-y, root.height - self.height - 8px);
+                opciones: Opciones.limpiezas;
+                valor: Opciones.limpieza;
+                elegir(v) => {
+                    Opciones.cambiar("limpieza", v);
+                    root.menu = false;
+                    pagina.enfocar-selector();
+                }
+                cerrar => {
+                    root.menu = false;
+                    pagina.enfocar-selector();
+                }
+            }
+        }
+
+        // Solo la primera vez.
+        if root.preguntar: Rectangle {
+            background: Tema.menu;
+            TouchArea { }
+            VerticalLayout {
+                alignment: center;
+                padding: 28px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../../../assets/icono.png");
+                        width: 56px;
+                        height: 56px;
+                    }
+                }
+                Text {
+                    text: "¿Abrir Calco con Win + V?";
+                    color: Tema.texto;
+                    font-size: 18px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Sustituye al portapapeles de Windows mientras Calco está abierto. Puedes cambiarlo después en Ajustes.";
+                    color: Tema.texto2;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Boton {
+                    texto: "Usar Win + V";
+                    principal: true;
+                    height: 34px;
+                    pulsado => {
+                        root.preguntar = false;
+                        Opciones.cambiar("atajo", "winv");
+                        buscador.focus();
+                    }
+                }
+                Boton {
+                    texto: "Usar Ctrl + Alt + V";
+                    height: 34px;
+                    pulsado => {
+                        root.preguntar = false;
+                        Opciones.cambiar("atajo", "ctrlaltv");
+                        buscador.focus();
+                    }
+                }
+            }
+        }
+
+        if root.aviso != "": Rectangle {
+            y: parent.height - self.height - 14px;
+            width: min(parent.width - 28px, letrero.preferred-width + 28px);
+            height: letrero.preferred-height + 15px;
+            border-radius: 9px;
+            background: Tema.texto;
+            accessible-role: text;
+            accessible-label: root.aviso;
+            letrero := Text {
+                width: min(root.width - 56px, self.preferred-width);
+                text: root.aviso;
+                color: Tema.pagina;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

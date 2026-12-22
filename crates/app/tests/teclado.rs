@@ -1,0 +1,107 @@
+//! La ventana manejada con el teclado, dibujada en memoria: no aparece nada en pantalla.
+
+use std::{cell::RefCell, rc::Rc};
+
+use calco_app::ui::{Acciones, Fila, Principal};
+use slint::{
+    ComponentHandle, ModelRc, SharedString, VecModel,
+    platform::{Key, Platform, WindowAdapter, WindowEvent, software_renderer::*},
+};
+
+struct EnMemoria(Rc<MinimalSoftwareWindow>);
+impl Platform for EnMemoria {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Una sola prueba: Slint admite una plataforma por proceso.
+#[test]
+fn se_maneja_con_el_teclado() {
+    let v = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(EnMemoria(v.clone()))).unwrap();
+    let ui = Principal::new().unwrap();
+    let filas = (1..=30).map(|i| Fila {
+        id: i,
+        texto: format!("fila {i}").into(),
+        disponible: i != 3,
+        y: (i - 1) as f32 * 33.0,
+        alto: 33.0,
+        ..Fila::default()
+    });
+    ui.set_filas(ModelRc::new(VecModel::from(filas.collect::<Vec<_>>())));
+    let hecho: Rc<RefCell<Vec<String>>> = Rc::default();
+    let apuntar = |que: &'static str| {
+        let h = hecho.clone();
+        move |id: i32| h.borrow_mut().push(format!("{que} {id}"))
+    };
+    let a = ui.global::<Acciones>();
+    a.on_pegar(apuntar("pegar"));
+    a.on_fijar(apuntar("fijar"));
+    a.on_borrar(apuntar("borrar"));
+    ui.on_es_letra(|t| t.chars().next().is_some_and(char::is_alphanumeric));
+    let h = hecho.clone();
+    ui.on_buscar(move |t| h.borrow_mut().push(format!("buscar {t}")));
+    let h = hecho.clone();
+    ui.on_cerrar(move || h.borrow_mut().push("cerrar".into()));
+    ui.show().unwrap();
+    v.set_size(slint::PhysicalSize::new(364, 500));
+    ui.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
+    ui.invoke_preparar();
+
+    let bajar = |t: SharedString| ui.window().dispatch_event(WindowEvent::KeyPressed { text: t });
+    let subir = |t: SharedString| ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+    let tecla = |t: SharedString| {
+        bajar(t.clone());
+        subir(t);
+    };
+    let dicho = || std::mem::take(&mut *hecho.borrow_mut());
+
+    tecla(Key::DownArrow.into());
+    tecla(Key::Return.into());
+    assert_eq!(dicho(), ["pegar 2"]);
+
+    tecla(Key::DownArrow.into());
+    tecla(Key::Return.into());
+    assert!(dicho().is_empty(), "un archivo que ya no está no se pega");
+
+    for _ in 0..50 {
+        tecla(Key::DownArrow.into());
+    }
+    assert_eq!(ui.get_elegido(), 29, "no pasa del último");
+    tecla(Key::PageUp.into());
+    assert_eq!(ui.get_elegido(), 21);
+
+    bajar(Key::Control.into());
+    tecla("p".into());
+    subir(Key::Control.into());
+    tecla(Key::Delete.into());
+    assert_eq!(dicho(), ["fijar 22", "borrar 22"]);
+
+    tecla("a".into());
+    tecla("ñ".into());
+    assert_eq!(dicho(), ["buscar a", "buscar añ"]);
+    tecla(Key::Delete.into());
+    assert!(dicho().is_empty(), "con algo escrito, Supr es del buscador");
+
+    // Con Tab se llega a los botones; Enter es suyo y escribir vuelve al buscador.
+    ui.set_busca("".into());
+    ui.set_elegido(0);
+    let mut vueltas = 0;
+    loop {
+        tecla(Key::Tab.into());
+        tecla(Key::Return.into());
+        let d = dicho();
+        vueltas += 1;
+        if d == ["borrar 1"] {
+            break;
+        }
+        assert!(vueltas < 12, "Tab no llega a Borrar: {d:?}");
+        ui.set_pestana(0);
+    }
+    tecla("z".into());
+    assert_eq!(dicho(), ["buscar z"]);
+
+    tecla(Key::Escape.into());
+    assert_eq!(dicho(), ["cerrar"]);
+}
