@@ -1,5 +1,5 @@
 import { Tema } from "tema.slint";
-import { Barra, Boton, BotonIcono, Fila, Icono, IconoTipo } from "piezas.slint";
+import { Barra, Boton, BotonIcono, Fila, Icono, IconoTipo, Pulsable } from "piezas.slint";
 
 export global Acciones {
     callback pegar(int);
@@ -8,22 +8,91 @@ export global Acciones {
     callback guardar(int);
     // Sacar texto, traducir, convertir…
     callback hacer(int, string);
+    // La imagen en grande, en su ventana.
+    callback ver(int);
+    // Hace sonar un audio, o lo para.
+    callback sonar(int);
+    // Lo hace sonar desde un punto, de 0 a 1.
+    callback saltar(int, float);
     // Se pide solo al enseñar la fila, para no tener todas las imágenes en memoria.
     pure callback miniatura(int) -> image;
 }
 
-component Miniatura inherits Rectangle {
+// Lo que está sonando, o parado a medias.
+export global Sonido {
+    in-out property <int> id;
+    in-out property <bool> sonando;
+    in-out property <float> avance;
+}
+
+component Miniatura inherits Pulsable {
     in property <int> id;
+    nombre: "Ver la imagen en grande";
+    radio: 6px;
+    pulsado => { Acciones.ver(root.id); }
     width: 74px;
     height: 44px;
-    border-radius: 6px;
-    clip: true;
-    background: Tema.capa2;
-    Image {
-        width: 100%;
-        height: 100%;
-        image-fit: cover;
-        source: Acciones.miniatura(root.id);
+    Rectangle {
+        border-radius: root.radio;
+        clip: true;
+        background: Tema.capa2;
+        Image {
+            width: 100%;
+            height: 100%;
+            image-fit: cover;
+            source: Acciones.miniatura(root.id);
+        }
+        if root.encima: Rectangle {
+            background: #00000066;
+            Icono {
+                source: @image-url("iconos/maximize.svg");
+                colorize: #ffffff;
+            }
+        }
+    }
+}
+
+component BotonSonido inherits Pulsable {
+    in property <int> id;
+    in property <length> lado: 34px;
+    property <bool> suena: Sonido.id == id && Sonido.sonando;
+    nombre: suena ? "Parar" : "Reproducir";
+    radio: lado / 2;
+    width: lado;
+    height: lado;
+    pulsado => { Acciones.sonar(root.id); }
+    Rectangle {
+        border-radius: root.radio;
+        background: Tema.acento.with-alpha(root.encima ? 0.3 : 0.18);
+        opacity: root.activo ? 1 : 0.4;
+        Icono {
+            lado: root.lado * 0.45;
+            source: root.suena ? @image-url("iconos/pause.svg") : @image-url("iconos/play.svg");
+            colorize: Tema.acento;
+        }
+    }
+}
+
+// Por dónde va el audio. Se pulsa para saltar.
+component Recorrido inherits Rectangle {
+    in property <int> id;
+    in property <bool> activo;
+    height: 14px;
+    TouchArea {
+        enabled: root.activo;
+        mouse-cursor: root.activo ? pointer : default;
+        clicked => { Acciones.saltar(root.id, clamp(self.mouse-x / self.width, 0, 0.99)); }
+    }
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Tema.capa2;
+        Rectangle {
+            x: 0;
+            width: parent.width * (Sonido.id == root.id ? Sonido.avance : 0);
+            border-radius: 2px;
+            background: Tema.acento;
+        }
     }
 }
 
@@ -131,7 +200,11 @@ component Tarjeta inherits Rectangle {
             VerticalLayout {
                 alignment: start;
                 if root.fila.con-miniatura: Miniatura { id: root.fila.id; }
-                if !root.fila.con-miniatura: Rectangle {
+                if root.fila.con-sonido: BotonSonido {
+                    id: root.fila.id;
+                    activo: root.fila.disponible;
+                }
+                if !root.fila.con-miniatura && !root.fila.con-sonido: Rectangle {
                     width: 16px;
                     height: 18px;
                     IconoTipo {
@@ -154,7 +227,12 @@ component Tarjeta inherits Rectangle {
                     font-family: root.fila.mono ? Tema.mono : "";
                     font-size: root.fila.mono ? 12.5px : 13.5px;
                 }
-                Text {
+                if Sonido.id == root.fila.id && root.fila.con-sonido: Recorrido {
+                    height: 18px;
+                    id: root.fila.id;
+                    activo: true;
+                }
+                if !(Sonido.id == root.fila.id && root.fila.con-sonido): Text {
                     height: 18px;
                     text: root.fila.detalle;
                     color: Tema.texto3;
@@ -282,6 +360,10 @@ export component Listado inherits Rectangle {
                 HorizontalLayout {
                     spacing: 10px;
                     if detalle.fila.con-miniatura: Miniatura { id: detalle.fila.id; }
+                    if detalle.fila.con-sonido: BotonSonido {
+                        id: detalle.fila.id;
+                        activo: detalle.fila.disponible;
+                    }
                     VerticalLayout {
                         alignment: start;
                         spacing: 2px;
@@ -299,6 +381,10 @@ export component Listado inherits Rectangle {
                             text: detalle.fila.disponible ? detalle.fila.detalle : "El archivo ya no está donde se copió";
                             color: Tema.texto3;
                             font-size: 12px;
+                        }
+                        if detalle.fila.con-sonido: Recorrido {
+                            id: detalle.fila.id;
+                            activo: detalle.fila.disponible;
                         }
                     }
                 }

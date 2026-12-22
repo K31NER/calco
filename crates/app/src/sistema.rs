@@ -40,6 +40,29 @@ pub struct Area {
     pub aba: i32,
 }
 
+impl Area {
+    pub fn ancho(self) -> i32 {
+        self.der - self.izq
+    }
+
+    pub fn alto(self) -> i32 {
+        self.aba - self.arr
+    }
+}
+
+impl From<RECT> for Area {
+    fn from(r: RECT) -> Area {
+        Area { izq: r.left, arr: r.top, der: r.right, aba: r.bottom }
+    }
+}
+
+pub struct Monitor {
+    /// Lo que no tapa la barra de tareas.
+    pub libre: Area,
+    pub entero: Area,
+    pub escala: f32,
+}
+
 /// Lo más cerca posible de donde está, sin salirse del área.
 pub(crate) fn encajar((x, y): (i32, i32), (ancho, alto): (i32, i32), a: Area) -> (i32, i32) {
     (x.min(a.der - ancho).max(a.izq), y.min(a.aba - alto).max(a.arr))
@@ -62,32 +85,45 @@ pub(crate) fn en_pixeles(t: Tamano, escala: f32) -> (i32, i32) {
 
 /// Posición y medida de la ventana, en píxeles, en el monitor donde está el cursor.
 pub fn sitio(t: Tamano) -> ((i32, i32), (i32, i32)) {
+    let (x, y) = cursor();
+    let m = monitor(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) });
+    let medida = en_pixeles(t, m.escala);
+    (colocar((x, y), medida, m.libre), medida)
+}
+
+pub fn cursor() -> (i32, i32) {
     let mut p = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut p) };
-    let (area, escala) = monitor(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) });
-    let medida = en_pixeles(t, escala);
-    (colocar((p.x, p.y), medida, area), medida)
+    (p.x, p.y)
+}
+
+/// Posición y medida de una ventana, en píxeles.
+pub(crate) fn rectangulo(h: HWND) -> ((i32, i32), (i32, i32)) {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) };
+    ((r.left, r.top), (r.right - r.left, r.bottom - r.top))
+}
+
+/// El monitor donde está una ventana.
+pub(crate) fn monitor_de(h: HWND) -> Monitor {
+    monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
 }
 
 /// Dónde dejar una ventana ya abierta que cambia de tamaño.
 pub(crate) fn sitio_al_crecer(h: HWND, t: Tamano) -> ((i32, i32), (i32, i32)) {
-    let mut r = RECT::default();
-    unsafe { GetWindowRect(h, &mut r) };
-    let (area, escala) = monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
-    let medida = en_pixeles(t, escala);
-    (encajar((r.left, r.top), medida, area), medida)
+    let m = monitor_de(h);
+    let medida = en_pixeles(t, m.escala);
+    (encajar(rectangulo(h).0, medida, m.libre), medida)
 }
 
-/// El área libre de un monitor y su escala.
-fn monitor(m: HMONITOR) -> (Area, f32) {
+fn monitor(m: HMONITOR) -> Monitor {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let (mut ppp, mut _y) = (96, 96);
     unsafe {
         GetMonitorInfoW(m, &mut info);
         GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut ppp, &mut _y);
     }
-    let r = info.rcWork;
-    (Area { izq: r.left, arr: r.top, der: r.right, aba: r.bottom }, ppp as f32 / 96.0)
+    Monitor { libre: info.rcWork.into(), entero: info.rcMonitor.into(), escala: ppp as f32 / 96.0 }
 }
 
 /// winit se apunta a la entrada directa del teclado, y Windows no llama a los ganchos de un

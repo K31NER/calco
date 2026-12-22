@@ -81,14 +81,7 @@ pub(super) struct Ayudas {
 
 impl Ayudas {
     pub(super) fn nuevas(modelos: PathBuf, convertidos: PathBuf, reposo: Reposo) -> Result<Ayudas> {
-        let programa = std::env::current_exe()?.with_file_name("calco-ia.exe");
-        let m = modelos.clone();
-        let abrir = move || {
-            let mut c = sistema::programa(&programa);
-            c.arg(&m);
-            c
-        };
-        let ia = Ia::nueva(abrir, espera(reposo), |n, r| en_la_ventana(move |app| app.respondio(n, r)))?;
+        let ia = Ia::nueva(programa(&modelos)?, espera(reposo), |n, r| en_la_ventana(move |app| app.respondio(n, r)))?;
         Ok(Ayudas {
             ia,
             modelos,
@@ -119,6 +112,17 @@ impl Ayudas {
         self.turno.set(self.turno.get() + 1);
         self.turno.get()
     }
+}
+
+/// Cómo se abre `calco-ia`, que va junto a Calco.
+pub(super) fn programa(modelos: &Path) -> Result<impl Fn() -> std::process::Command + Send + 'static> {
+    let programa = std::env::current_exe()?.with_file_name("calco-ia.exe");
+    let modelos = modelos.to_owned();
+    Ok(move || {
+        let mut c = sistema::programa(&programa);
+        c.arg(&modelos);
+        c
+    })
 }
 
 fn espera(r: Reposo) -> Duration {

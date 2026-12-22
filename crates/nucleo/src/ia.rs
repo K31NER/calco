@@ -23,7 +23,7 @@ pub enum Voz {
     Supertonic,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Peticion {
     /// La imagen va detrás, en PNG.
     SacarTexto,
@@ -42,6 +42,11 @@ pub enum Peticion {
     Bajar {
         paquetes: Vec<Paquete>,
     },
+    /// Hace sonar un audio desde un punto, de 0 a 1. Avisa de por dónde va y termina al acabar.
+    Reproducir {
+        ruta: PathBuf,
+        desde: f32,
+    },
 }
 
 impl Peticion {
@@ -54,7 +59,7 @@ impl Peticion {
             // Whistle reconoce el idioma, que Cohere necesita saber.
             Peticion::Transcribir { con: Transcriptor::Cohere, .. } => &[Motor, Whistle, Cohere],
             Peticion::Traducir { .. } => &[Motor, Versor],
-            Peticion::Escuchar { con: Voz::Windows, .. } => &[],
+            Peticion::Escuchar { con: Voz::Windows, .. } | Peticion::Reproducir { .. } => &[],
             Peticion::Escuchar { con: Voz::Supertonic, .. } => &[Motor, Supertonic],
             Peticion::Bajar { paquetes } => paquetes,
         }

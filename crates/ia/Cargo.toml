@@ -30,7 +30,9 @@ version = "0.62"
 features = [
     "Foundation_Collections",
     "Media_Core",
+    "Media_Playback",
     "Media_SpeechSynthesis",
+    "Storage",
     "Storage_Streams",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",

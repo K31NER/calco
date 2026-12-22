@@ -5,6 +5,8 @@
 
 mod ayudas;
 mod carpetas;
+mod medios;
+mod visor;
 
 use std::{
     cell::{Cell, RefCell},
@@ -68,6 +70,7 @@ pub struct App {
     abierta: Cell<Option<u32>>,
     pendiente_hoja: RefCell<carpetas::Pendiente>,
     ayudas: ayudas::Ayudas,
+    medios: medios::Medios,
     vigia: RefCell<Option<Vigia>>,
     escucha: RefCell<Option<Escucha>>,
     destino: Cell<Destino>,
@@ -97,6 +100,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     sistema::quitar_entrada_directa();
     let vista = Vista::nueva(&ui);
     vista.poner_ajustes(&ajustes);
+    let medios = medios::Medios::nuevos(ayudas::programa(&lugares.modelos)?)?;
     let ayudas = ayudas::Ayudas::nuevas(lugares.modelos, lugares.convertidos, ajustes.reposo)?;
     let app = Rc::new(App {
         ui,
@@ -108,6 +112,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
         abierta: Cell::default(),
         pendiente_hoja: RefCell::default(),
         ayudas,
+        medios,
         vigia: RefCell::default(),
         escucha: RefCell::default(),
         destino: Cell::default(),
@@ -130,6 +135,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.conectar();
     app.conectar_carpetas();
     app.conectar_ayudas();
+    app.conectar_medios();
     let _frente = pegar::recordar_frente();
     APP.set(Some(app.clone()));
 
@@ -154,6 +160,8 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.vigia.take();
     app.escucha.take();
     app.ayudas.cancelar();
+    app.callar();
+    app.cerrar_visor();
     APP.take();
     Ok(())
 }
@@ -301,7 +309,7 @@ impl App {
         if let Some(t) = self.pendiente.take() {
             self.ui.invoke_avisar(t.into());
         }
-        if let Some(h) = ventana::hwnd(&self.ui) {
+        if let Some(h) = ventana::hwnd(self.ui.window()) {
             // Al pasar a un monitor con otra escala, Windows puede haberla movido.
             mover(h, donde);
             pegar::ganar_permiso();
@@ -315,6 +323,7 @@ impl App {
     fn cerrar(&self) {
         if self.visible.replace(false) {
             self.dejar_ayuda();
+            self.callar();
             let _ = self.ui.hide();
         }
     }
@@ -370,7 +379,7 @@ impl App {
         self.vista.vestir(&nuevos);
         self.ayudas.reposar(nuevos.reposo);
         if clave == "tamano"
-            && let Some(h) = ventana::hwnd(&self.ui)
+            && let Some(h) = ventana::hwnd(self.ui.window())
         {
             mover(h, sistema::sitio_al_crecer(h, nuevos.tamano));
         }

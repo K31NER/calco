@@ -3,6 +3,7 @@
 mod audio;
 mod descarga;
 mod imagen;
+mod sonido;
 mod texto;
 mod traducir;
 mod transcribir;
@@ -85,6 +86,10 @@ impl Taller {
                 self.runtime()?;
                 let dir = self.carpeta(Paquete::Supertonic);
                 cargar(&mut self.supertonic, || voz::Supertonic::abrir(&dir))?.leer(&texto)?;
+                None
+            }
+            Peticion::Reproducir { ruta, desde } => {
+                sonido::reproducir(&ruta, desde, 1.0, avance)?;
                 None
             }
             Peticion::Bajar { .. } => None,

@@ -20,6 +20,8 @@ imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo,
   entero con el teclado o con el ratón, y se pueden fijar elementos.
 - **Guardados**: carpetas y subcarpetas con su nombre, color e icono (Python, Rust, Docker…) para los comandos y textos
   que se olvidan. No caducan nunca.
+- **Ver y oír**: al pulsar la miniatura, la imagen se abre en una ventana que se puede mover, y desde ahí a pantalla
+  completa. Los audios suenan en la misma lista, y se puede saltar a cualquier punto.
 - **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
   Corre en un proceso aparte que arranca al usarla y se cierra a los 2, 5 o 15 minutos, con lo que devuelve toda la memoria.
 - **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
@@ -49,6 +51,25 @@ Se leen audios MP3, M4A, WAV, FLAC, AAC, WMA, OGG y OPUS (las notas de voz de Wh
 normales, pero falla con palabras sueltas y jerga técnica: por eso el resultado se enseña antes de pegarlo, y los
 comandos no se traducen.
 
+## Cuánto ocupa y consume
+
+| En disco | Tamaño |
+|---|---|
+| Calco (`calco.exe` y `calco-ia.exe`) | 28 MB |
+| Con los modelos de leer imágenes, transcribir y traducir | 234 MB |
+| Filee, aparte y opcional | 402 MB |
+
+| Al usarlo | Memoria máxima | Tiempo |
+|---|---|---|
+| En reposo | 25 a 32 MB | sin gasto de procesador |
+| Imagen abierta | 44 MB | |
+| Oír un audio | 33 MB más | |
+| Transcribir 10 s de audio | 66 MB más | 1,9 s |
+| Sacar el texto de una captura | 204 MB más | 0,5 a 1,1 s |
+| Traducir una frase | 309 MB más | 0,1 a 1,7 s |
+
+Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del proceso de la IA, que se cierra solo.
+
 ## Atajos
 
 | Atajo | Qué hace |
@@ -60,6 +81,7 @@ comandos no se traducen.
 | Tab | Ir a los botones |
 | Ctrl + P | Fijar |
 | Supr | Borrar el elemento |
+| Enter o F11, con una imagen abierta | Pantalla completa |
 | Esc | Cerrar |
 
 ## Probarlo

@@ -16,6 +16,8 @@ export struct Fila {
     mono: bool,
     fijado: bool,
     con-miniatura: bool,
+    // Un audio que se puede oír.
+    con-sonido: bool,
     disponible: bool,
     // Los textos se pueden guardar en una carpeta.
     guardable: bool,
@@ -45,7 +47,7 @@ export component IconoTipo inherits Icono {
 }
 
 // Lo que tiene en común todo lo que se pulsa: ratón, Tab, Enter y espacio.
-component Pulsable {
+export component Pulsable {
     in property <bool> activo: true;
     in property <length> radio: 8px;
     in property <string> nombre;

@@ -45,6 +45,8 @@ pub struct Fila {
     /// Falso si el archivo original ya no está.
     pub disponible: bool,
     pub acciones: Vec<(&'static str, &'static str)>,
+    /// Un solo audio, que se puede oír aquí.
+    pub con_sonido: bool,
 }
 
 pub fn fila(e: &Elemento, ahora: i64) -> Fila {
@@ -69,6 +71,7 @@ pub fn fila(e: &Elemento, ahora: i64) -> Fila {
         miniatura: e.miniatura.clone(),
         disponible: e.rutas.iter().chain(&e.imagen).all(|r| esta(r)),
         acciones: Vec::new(),
+        con_sonido: e.tipo == Tipo::Audio && e.rutas.len() == 1,
     }
 }
 
@@ -278,6 +281,7 @@ impl Vista {
             mono: f.mono,
             fijado: f.fijado,
             con_miniatura: f.miniatura.is_some(),
+            con_sonido: f.con_sonido,
             disponible: f.disponible,
             guardable: matches!(f.tipo, Tipo::Texto | Tipo::Comando | Tipo::Enlace | Tipo::Html),
             acciones: opciones(f.acciones.iter().map(|&(v, n)| (v.into(), n.into()))),
@@ -329,29 +333,39 @@ impl Vista {
 
     /// Bordes redondeados, fondo acrílico y sin los botones de Windows. Con la ventana ya creada.
     pub fn vestir(&self, a: &Ajustes) {
-        let Some(h) = self.ui.upgrade().and_then(|ui| hwnd(&ui)) else { return };
+        let Some(h) = self.ui.upgrade().and_then(|ui| hwnd(ui.window())) else { return };
         let poner = |atributo: i32, valor: i32| unsafe {
             DwmSetWindowAttribute(h, atributo as u32, (&raw const valor).cast(), size_of::<i32>() as u32);
         };
-        unsafe {
-            // Sin esto asoman los botones de cerrar y ampliar por debajo del acrílico.
-            SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !(WS_SYSMENU as isize));
-            let todo = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-            DwmExtendFrameIntoClientArea(h, &todo);
-        }
+        enmarcar(h);
         poner(DWMWA_USE_IMMERSIVE_DARK_MODE, oscuro(a.tema).into());
-        poner(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
         poner(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW);
     }
 }
 
-pub fn hwnd(ui: &Principal) -> Option<HWND> {
-    ui.window()
-        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
-            RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
-            _ => None,
-        })
-        .flatten()
+/// El marco de las ventanas de Calco: sin los botones de Windows y con las esquinas redondas.
+pub(crate) fn enmarcar(h: HWND) {
+    unsafe {
+        // Sin esto asoman los botones de cerrar y ampliar por debajo del acrílico.
+        SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !(WS_SYSMENU as isize));
+        let todo = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+        DwmExtendFrameIntoClientArea(h, &todo);
+    }
+    redondear(h, true);
+}
+
+pub(crate) fn redondear(h: HWND, si: bool) {
+    let valor = if si { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+    let bytes = size_of_val(&valor) as u32;
+    unsafe { DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const valor).cast(), bytes) };
+}
+
+pub fn hwnd(v: &slint::Window) -> Option<HWND> {
+    v.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
+        _ => None,
+    })
+    .flatten()
 }
 
 fn oscuro(t: Tema) -> bool {

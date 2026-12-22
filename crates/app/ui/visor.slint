@@ -1,0 +1,82 @@
+import { Tema } from "tema.slint";
+import { BotonIcono } from "piezas.slint";
+
+// Una imagen en grande: primero en una ventana que se mueve y, si se pide, a pantalla completa.
+export component Visor inherits Window {
+    in property <image> imagen;
+    in property <length> ancho-imagen;
+    in property <length> alto-imagen;
+    in property <bool> completa;
+    in property <bool> oscuro <=> Tema.oscuro;
+    // Al pulsar y al arrastrar la ventana.
+    callback agarrar();
+    callback arrastrar();
+    callback ampliar();
+    callback cerrar();
+
+    title: "Imagen de Calco";
+    icon: @image-url("../../../assets/icono.png");
+    no-frame: true;
+    always-on-top: true;
+    background: completa ? #000000 : Tema.pagina;
+    default-font-family: "Segoe UI Variable Text";
+    forward-focus: teclas;
+
+    teclas := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.completa) {
+                    root.ampliar();
+                } else {
+                    root.cerrar();
+                }
+                return accept;
+            }
+            if (e.text == Key.Return || e.text == Key.F11) {
+                root.ampliar();
+                return accept;
+            }
+            return reject;
+        }
+        raton := TouchArea {
+            mouse-cursor: root.completa ? default : move;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.agarrar();
+                }
+            }
+            moved => {
+                if (self.pressed && !root.completa) {
+                    root.arrastrar();
+                }
+            }
+            double-clicked => { root.ampliar(); }
+        }
+        Image {
+            width: root.ancho-imagen;
+            height: root.alto-imagen;
+            source: root.imagen;
+            accessible-label: "Imagen copiada";
+        }
+        Rectangle {
+            x: parent.width - self.width - 10px;
+            y: 10px;
+            width: 66px;
+            height: 34px;
+            border-radius: 10px;
+            background: Tema.menu.with-alpha(0.9);
+            BotonIcono {
+                x: 5px;
+                icono: root.completa ? @image-url("iconos/minimize.svg") : @image-url("iconos/maximize.svg");
+                nombre: root.completa ? "Salir de pantalla completa" : "Pantalla completa";
+                pulsado => { root.ampliar(); }
+            }
+            BotonIcono {
+                x: 35px;
+                icono: @image-url("iconos/x.svg");
+                nombre: "Cerrar";
+                pulsado => { root.cerrar(); }
+            }
+        }
+    }
+}

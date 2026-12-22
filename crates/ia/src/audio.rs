@@ -24,12 +24,15 @@ const MAX_HORAS: usize = 4;
 
 pub fn leer(ruta: &Path) -> Result<Vec<f32>> {
     ensure!(ruta.is_file(), "El archivo ya no está en {}", ruta.display());
-    let mut inicio = [0; 4];
-    let es_ogg = File::open(ruta)?.read_exact(&mut inicio).is_ok() && &inicio == b"OggS";
-    let leido = if es_ogg { descifrar_ogg(ruta) } else { descifrar(ruta) };
+    let leido = if es_ogg(ruta)? { descifrar_ogg(ruta, HZ) } else { descifrar(ruta) };
     let (muestras, hz) = leido.context("No se pudo leer este audio")?;
     ensure!(!muestras.is_empty(), "El archivo no tiene sonido");
     Ok(a_16k(&muestras, hz))
+}
+
+pub fn es_ogg(ruta: &Path) -> Result<bool> {
+    let mut inicio = [0; 4];
+    Ok(File::open(ruta)?.read_exact(&mut inicio).is_ok() && &inicio == b"OggS")
 }
 
 const PISTA: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
@@ -82,11 +85,12 @@ fn descifrar(ruta: &Path) -> Result<(Vec<f32>, usize)> {
 }
 
 /// OGG, con OPUS (las notas de voz de WhatsApp) o Vorbis dentro. Windows no suele leerlo.
-fn descifrar_ogg(ruta: &Path) -> Result<(Vec<f32>, usize)> {
+/// Las muestras en mono y su frecuencia; con OPUS se puede elegir.
+pub fn descifrar_ogg(ruta: &Path, hz_opus: usize) -> Result<(Vec<f32>, usize)> {
     let mut paquetes = PacketReader::new(BufReader::new(File::open(ruta)?));
     let cabecera = paquetes.read_packet_expected()?;
     if cabecera.data.starts_with(b"OpusHead") && cabecera.data.len() >= 19 {
-        return Ok((opus(paquetes, &cabecera.data)?, HZ));
+        return Ok((opus(paquetes, &cabecera.data, hz_opus)?, hz_opus));
     }
     let mut v = Vec::new();
     let mut de = OggStreamReader::new(BufReader::new(File::open(ruta)?))?;
@@ -99,9 +103,9 @@ fn descifrar_ogg(ruta: &Path) -> Result<(Vec<f32>, usize)> {
     Ok((v, hz))
 }
 
-fn opus<R: Read + Seek>(mut paquetes: PacketReader<R>, cabecera: &[u8]) -> Result<Vec<f32>> {
+fn opus<R: Read + Seek>(mut paquetes: PacketReader<R>, cabecera: &[u8], hz: usize) -> Result<Vec<f32>> {
     ensure!(cabecera[18] == 0, "Este audio tiene más de dos canales");
-    let mut d = OpusDecoder::new(HZ as u32, 1)?;
+    let mut d = OpusDecoder::new(hz as u32, 1)?;
     let mut trozo = vec![0.0; d.max_frame_size_per_channel()];
     let mut v = Vec::new();
     // Después de la cabecera van los comentarios.
@@ -111,10 +115,10 @@ fn opus<R: Read + Seek>(mut paquetes: PacketReader<R>, cabecera: &[u8]) -> Resul
         if let Ok(n) = d.decode_float(&p.data, &mut trozo, false) {
             v.extend_from_slice(&trozo[..n]);
         }
-        ensure!(v.len() < MAX_HORAS * 3600 * HZ, "El audio dura más de {MAX_HORAS} horas");
+        ensure!(v.len() < MAX_HORAS * 3600 * hz, "El audio dura más de {MAX_HORAS} horas");
     }
     // Lo primero es relleno del codificador, contado a 48 kHz.
-    let sobra = usize::from(u16::from_le_bytes([cabecera[10], cabecera[11]])) / 3;
+    let sobra = usize::from(u16::from_le_bytes([cabecera[10], cabecera[11]])) * hz / 48_000;
     v.drain(..sobra.min(v.len()));
     Ok(v)
 }

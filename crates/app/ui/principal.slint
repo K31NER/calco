@@ -1,11 +1,12 @@
 import { Tema } from "tema.slint";
 import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
-import { Acciones, Listado } from "listado.slint";
+import { Acciones, Listado, Sonido } from "listado.slint";
+import { Visor } from "visor.slint";
 import { Menu, Opciones, PaginaAjustes } from "ajustes.slint";
 import { Ayuda, PaginaAyuda } from "ayuda.slint";
 import { Casilla, Guardados, PaginaGuardados } from "guardados.slint";
 
-export { Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Tema }
+export { Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Sonido, Tema, Visor }
 
 component Buscador inherits Rectangle {
     in property <bool> foco;
