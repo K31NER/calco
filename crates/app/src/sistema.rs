@@ -1,15 +1,27 @@
 //! Preguntas a Windows: dónde está el cursor, qué hora es, cuándo empezó la sesión.
 
-use std::{ptr::null_mut, time::SystemTime};
+use std::{
+    ffi::OsString,
+    os::windows::{ffi::OsStringExt, io::AsRawHandle, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    ptr::{null, null_mut},
+    time::SystemTime,
+};
 
+use anyhow::{Result, ensure};
 use calco_nucleo::Tamano;
 use windows_sys::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT},
     Graphics::Gdi::*,
-    System::RemoteDesktop::*,
+    System::{
+        Com::CoTaskMemFree, JobObjects::*, RemoteDesktop::*, SystemInformation::GetLocalTime,
+        Threading::CREATE_NO_WINDOW,
+    },
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices},
+        Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
         WindowsAndMessaging::{GetCursorPos, GetWindowRect},
     },
 };
@@ -108,6 +120,66 @@ pub fn sesion() -> i64 {
         let s = if n as usize >= size_of::<WTSINFOW>() { (*p.cast::<WTSINFOW>()).LogonTime } else { 0 };
         WTSFreeMemory(p.cast());
         s
+    }
+}
+
+/// Un proceso que acaba, con todos los que haya abierto él, cuando se suelta esto o se
+/// cierra Calco.
+pub struct Jaula(HANDLE);
+
+// Es solo un número que Windows deja usar desde cualquier hilo.
+unsafe impl Send for Jaula {}
+
+impl Jaula {
+    pub fn de(hijo: &Child) -> Result<Jaula> {
+        unsafe {
+            let j = Jaula(CreateJobObjectW(null(), null()));
+            ensure!(!j.0.is_null(), "Windows no dejó vigilar el proceso");
+            let mut limites: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limites.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let bytes = size_of_val(&limites) as u32;
+            let puesto =
+                SetInformationJobObject(j.0, JobObjectExtendedLimitInformation, (&raw const limites).cast(), bytes);
+            ensure!(
+                puesto != 0 && AssignProcessToJobObject(j.0, hijo.as_raw_handle()) != 0,
+                "Windows no dejó vigilar el proceso"
+            );
+            Ok(j)
+        }
+    }
+}
+
+impl Drop for Jaula {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Un programa sin ventana de consola.
+pub fn programa(ruta: &Path) -> Command {
+    let mut c = Command::new(ruta);
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+/// La carpeta de descargas del usuario, aunque la haya movido.
+pub fn descargas() -> Option<PathBuf> {
+    let mut p = null_mut();
+    unsafe {
+        let r = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut p);
+        let largo = if r == 0 { (0..).take_while(|&i| *p.add(i) != 0).count() } else { 0 };
+        let ruta = (r == 0).then(|| OsString::from_wide(std::slice::from_raw_parts(p, largo)).into());
+        CoTaskMemFree(p.cast());
+        ruta
+    }
+}
+
+/// Fecha y hora de aquí, para el nombre de un archivo.
+pub fn fecha() -> String {
+    unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        format!("{}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
     }
 }
 

@@ -137,6 +137,17 @@ impl Archivo {
         self.en_zip.map_or(self.bytes, |z| z.1)
     }
 
+    /// Otra copia que ya tenga el usuario, por ejemplo la que bajó otro programa.
+    pub fn en_este_equipo(&self, usuario: &Path) -> Option<PathBuf> {
+        let vale = |r: PathBuf| r.metadata().is_ok_and(|m| m.is_file() && m.len() == self.bytes).then_some(r);
+        self.local.iter().find_map(|l| match l.split_once("/*/") {
+            None => vale(usuario.join(l)),
+            Some((antes, luego)) => {
+                std::fs::read_dir(usuario.join(antes)).ok()?.flatten().find_map(|c| vale(c.path().join(luego)))
+            }
+        })
+    }
+
     fn sirve(&self) -> bool {
         self.vnni.is_none_or(|v| v == tiene_vnni())
     }

@@ -491,6 +491,7 @@ dependencies = [
  "calco-nucleo",
  "image",
  "raw-window-handle",
+ "serde_json",
  "serial_test",
  "slint",
  "slint-build",

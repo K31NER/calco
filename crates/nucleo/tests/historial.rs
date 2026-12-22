@@ -227,3 +227,28 @@ fn busca_rapido_entre_5000() {
     println!("una coincidencia {sin:?}, 200 coincidencias {:?}", t.elapsed());
     assert!(sin.as_millis() < 50 && t.elapsed().as_millis() < 50);
 }
+
+#[test]
+fn los_resultados_duran_lo_que_su_elemento() {
+    let d = TempDir::new().unwrap();
+    {
+        let (mut h, _) = Historial::abrir(d.path()).unwrap();
+        let a = h.agregar(Nuevo::Texto("Good morning".into()), 1).unwrap().unwrap();
+        assert_eq!(h.resultado(a, "traducir").unwrap(), None);
+        h.guardar_resultado(a, "traducir", "Hola").unwrap();
+        h.guardar_resultado(a, "traducir", "Buenos días").unwrap();
+        assert_eq!(h.resultado(a, "traducir").unwrap().as_deref(), Some("Buenos días"));
+        assert_eq!(h.resultado(a, "otra cosa").unwrap(), None);
+        h.borrar(a).unwrap();
+        assert_eq!(h.resultado(a, "traducir").unwrap(), None);
+        // Mientras se traducía, el elemento pudo borrarse: no es un error.
+        h.guardar_resultado(a, "traducir", "tarde").unwrap();
+        // Un elemento nuevo puede heredar el número del borrado, pero no sus resultados.
+        let b = h.agregar(Nuevo::Texto("Otro".into()), 2).unwrap().unwrap();
+        assert_eq!(h.resultado(b, "traducir").unwrap(), None);
+        h.guardar_resultado(b, "traducir", "Other").unwrap();
+    }
+    let (h, _) = Historial::abrir(d.path()).unwrap();
+    let id = h.lista("", 1).unwrap()[0].id;
+    assert_eq!(h.resultado(id, "traducir").unwrap().as_deref(), Some("Other"));
+}

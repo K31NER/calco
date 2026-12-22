@@ -8,7 +8,7 @@ pub mod ia;
 mod limpieza;
 mod tipo;
 
-pub use ajustes::{Ajustes, Atajo, Diseno, Limpieza, Tamano, Tema};
+pub use ajustes::{Ajustes, Atajo, Diseno, Limpieza, Reposo, Tamano, Tema};
 pub use guardados::{Carpeta, Guardados, Texto};
 pub use historial::{Apertura, Elemento, Historial, miniatura};
 pub use limpieza::{limpiar, limpiar_ahora};

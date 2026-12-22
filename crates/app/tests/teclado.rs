@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use calco_app::{
-    ui::{Acciones, Casilla, Fila, Guardados, Principal},
+    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Principal},
     ventana::Vista,
 };
 use calco_nucleo::{Elemento, Tipo};
@@ -105,6 +105,25 @@ fn se_maneja_con_el_teclado() {
     }
     tecla("z".into());
     assert_eq!(dicho(), ["buscar z"]);
+
+    // Con la hoja de la IA abierta, el teclado es suyo.
+    let y = ui.global::<Ayuda>();
+    let h = hecho.clone();
+    y.on_aceptar(move || h.borrow_mut().push("aceptar ayuda".into()));
+    let h = hecho.clone();
+    y.on_cancelar(move || h.borrow_mut().push("cancelar ayuda".into()));
+    y.set_estado(2);
+    slint::platform::update_timers_and_animations();
+    tecla(Key::Return.into());
+    tecla("x".into());
+    tecla(Key::Delete.into());
+    tecla(Key::DownArrow.into());
+    tecla(Key::Escape.into());
+    assert_eq!(dicho(), ["aceptar ayuda", "cancelar ayuda"]);
+    y.set_estado(0);
+    slint::platform::update_timers_and_animations();
+    tecla("w".into());
+    assert_eq!(dicho().len(), 1, "al cerrarla se vuelve al buscador");
 
     // Guardados: dos carpetas por fila y, debajo, los textos.
     let g = ui.global::<Guardados>();

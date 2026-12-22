@@ -90,7 +90,8 @@ component Campo inherits Rectangle {
     }
 }
 
-component CampoLargo inherits Rectangle {
+export component CampoLargo inherits Rectangle {
+    in property <bool> solo-leer;
     in-out property <string> texto <=> entrada.text;
     in property <string> pista;
     callback aceptado();
@@ -119,10 +120,11 @@ component CampoLargo inherits Rectangle {
             width: 100%;
             height: max(vista.height, self.preferred-height);
             single-line: false;
+            read-only: root.solo-leer;
             wrap: word-wrap;
             color: Tema.texto;
-            font-family: Tema.mono;
-            font-size: 12.5px;
+            font-family: root.solo-leer ? "" : Tema.mono;
+            font-size: root.solo-leer ? 13.5px : 12.5px;
             accessible-label: root.pista;
             key-pressed(e) => {
                 if (e.modifiers.control && e.text == Key.Return) {
@@ -239,7 +241,7 @@ component Renglon inherits Rectangle {
     }
 }
 
-component Cabecera inherits Rectangle {
+export component Cabecera inherits Rectangle {
     in property <string> texto;
     callback volver();
     height: 40px;

@@ -1,0 +1,578 @@
+//! Lo que Calco hace con lo copiado: sacar texto, transcribir, traducir, leer y convertir.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    rc::Rc,
+    thread,
+    time::Duration,
+};
+
+use anyhow::{Context, Result};
+use calco_nucleo::{
+    Ajustes, Elemento, MAX_TEXTO, Reposo, Tipo,
+    ia::{Paquete, Peticion, Respuesta},
+};
+use slint::ComponentHandle;
+
+use super::{App, carpetas::suelto, en_la_ventana};
+use crate::{
+    conversor::{self, Conversion, Entrada},
+    ia::Ia,
+    portapapeles, sistema,
+    ui::{Acciones, Ayuda, Opciones},
+    ventana::opciones,
+};
+
+const NADA: i32 = 0;
+const TRABAJANDO: i32 = 1;
+const RESULTADO: i32 = 2;
+const DESCARGA: i32 = 3;
+const FORMATOS: i32 = 4;
+const FALLO: i32 = 5;
+
+/// Lo que se enseña de un resultado muy largo; al copiarlo o guardarlo va entero.
+const A_LA_VISTA: usize = 20_000;
+
+/// Algo que se le ha pedido a la IA para un elemento.
+#[derive(Clone)]
+struct Trabajo {
+    elemento: i64,
+    /// Con qué nombre se guarda el resultado. Vacío: no se guarda.
+    clave: String,
+    titulo: &'static str,
+    /// Lo que se dice mientras tanto.
+    haciendo: &'static str,
+    peticion: Peticion,
+    adjunto: Vec<u8>,
+}
+
+#[derive(Default)]
+enum Estado {
+    #[default]
+    Nada,
+    /// Esperando permiso para descargar lo que falta.
+    PorBajar(Trabajo),
+    Bajando(Trabajo),
+    Pensando(Trabajo),
+    EligeFormato(Elemento),
+    Convirtiendo {
+        de: Elemento,
+        _en_marcha: Conversion,
+    },
+    Listo(Elemento),
+    Fallo(Trabajo),
+    FalloAlConvertir(Elemento),
+}
+
+pub(super) struct Ayudas {
+    ia: Ia,
+    modelos: PathBuf,
+    convertidos: PathBuf,
+    filee: Option<PathBuf>,
+    /// El número de lo último que se pidió. Lo que llegue con otro ya no interesa.
+    turno: Cell<u64>,
+    reposo: Cell<Reposo>,
+    estado: RefCell<Estado>,
+}
+
+impl Ayudas {
+    pub(super) fn nuevas(modelos: PathBuf, convertidos: PathBuf, reposo: Reposo) -> Result<Ayudas> {
+        let programa = std::env::current_exe()?.with_file_name("calco-ia.exe");
+        let m = modelos.clone();
+        let abrir = move || {
+            let mut c = sistema::programa(&programa);
+            c.arg(&m);
+            c
+        };
+        let ia = Ia::nueva(abrir, espera(reposo), |n, r| en_la_ventana(move |app| app.respondio(n, r)))?;
+        Ok(Ayudas {
+            ia,
+            modelos,
+            convertidos,
+            filee: conversor::buscar(),
+            turno: Cell::default(),
+            reposo: Cell::new(reposo),
+            estado: RefCell::default(),
+        })
+    }
+
+    pub(super) fn reposar(&self, r: Reposo) {
+        if self.reposo.replace(r) != r {
+            self.ia.reposo(espera(r));
+        }
+    }
+
+    pub(super) fn cancelar(&self) {
+        // La IA solo se cierra si estaba a medias: si no, sigue lista para lo próximo.
+        if matches!(*self.estado.borrow(), Estado::Pensando(_) | Estado::Bajando(_)) {
+            self.ia.cancelar(self.turno.get());
+        }
+        self.turno.set(self.turno.get() + 1);
+        self.estado.take();
+    }
+
+    fn nuevo_turno(&self) -> u64 {
+        self.turno.set(self.turno.get() + 1);
+        self.turno.get()
+    }
+}
+
+fn espera(r: Reposo) -> Duration {
+    Duration::from_secs(60 * u64::from(r.minutos()))
+}
+
+/// Prepara el trabajo que corresponde a un botón.
+fn trabajo(que: &str, e: &Elemento, a: &Ajustes) -> Result<Trabajo> {
+    let texto = || e.texto.clone();
+    let (clave, titulo, haciendo, peticion) = match que {
+        "texto" => ("texto".into(), "Texto de la imagen", "Sacando el texto", Peticion::SacarTexto),
+        "traducir" => ("traducir".into(), "Traducción", "Traduciendo", Peticion::Traducir { texto: texto() }),
+        "escuchar" => {
+            let p = Peticion::Escuchar { texto: texto(), con: a.voz };
+            (String::new(), "Escuchar", "Leyendo en voz alta", p)
+        }
+        "transcribir" => {
+            let ruta = e.rutas.first().context("el audio ya no está")?.clone();
+            // Si el archivo cambia, lo que se sacó de él ya no vale.
+            let cambio = ruta.metadata().and_then(|m| m.modified()).ok();
+            let cambio = cambio.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+            let clave = format!("transcribir {:?} {cambio}", a.transcriptor);
+            (clave, "Transcripción", "Transcribiendo", Peticion::Transcribir { ruta, con: a.transcriptor })
+        }
+        _ => anyhow::bail!("Calco no sabe hacer eso"),
+    };
+    let adjunto = match (&peticion, &e.imagen) {
+        (Peticion::SacarTexto, Some(r)) => std::fs::read(r).context("la imagen ya no está")?,
+        _ => Vec::new(),
+    };
+    Ok(Trabajo { elemento: e.id, clave, titulo, haciendo, peticion, adjunto })
+}
+
+/// Lo que se va a convertir y su extensión.
+fn entrada(e: &Elemento, fecha: &str) -> Result<(Entrada, String)> {
+    Ok(match (e.tipo, e.rutas.first()) {
+        (Tipo::Imagen, _) => {
+            let r = e.imagen.as_ref().context("la imagen ya no está")?;
+            let datos = std::fs::read(r).context("la imagen ya no está")?;
+            (Entrada::Datos(format!("Imagen {fecha}.png"), datos), "png".into())
+        }
+        (Tipo::Html, _) => {
+            let h = e.html.as_deref().context("ese elemento ya no tiene formato")?;
+            (Entrada::Datos(format!("Copiado {fecha}.html"), conversor::pagina(h)), "html".into())
+        }
+        (_, Some(r)) => (Entrada::Archivo(r.clone()), extension(r)),
+        _ => anyhow::bail!("Calco no sabe convertir eso"),
+    })
+}
+
+fn extension(r: &Path) -> String {
+    r.extension().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+/// Lo que se deja en el portapapeles: MD y TXT como texto; lo demás, como archivos.
+fn convertido(rutas: Vec<PathBuf>, a: &str) -> Elemento {
+    if let ([r], "md" | "txt") = (&rutas[..], a)
+        && r.metadata().is_ok_and(|m| m.len() <= MAX_TEXTO as u64)
+        && let Ok(b) = std::fs::read(r)
+    {
+        let t = String::from_utf8_lossy(&b);
+        return suelto(t.trim_start_matches('\u{feff}').trim_end().into());
+    }
+    Elemento { tipo: Tipo::Archivo, rutas, ..suelto(String::new()) }
+}
+
+fn megas(bytes: u64) -> String {
+    format!("{} MB", bytes.div_ceil(1_000_000))
+}
+
+/// Cuánto falta descargar y de qué, sin contar lo que ya tenga otro programa del equipo.
+fn por_bajar(p: &Peticion, modelos: &Path, usuario: Option<&Path>) -> (Vec<Paquete>, u64, Vec<&'static str>) {
+    let (mut faltan, mut bytes, mut nombres) = (Vec::new(), 0, Vec::new());
+    for &p in p.paquetes() {
+        let archivos = p.faltan(modelos);
+        if archivos.is_empty() {
+            continue;
+        }
+        faltan.push(p);
+        let suyo = |a: &&&_| usuario.is_none_or(|u| calco_nucleo::ia::Archivo::en_este_equipo(a, u).is_none());
+        let n: u64 = archivos.iter().filter(suyo).map(|a| a.descarga()).sum();
+        if n > 0 {
+            bytes += n;
+            nombres.push(p.nombre());
+        }
+    }
+    (faltan, bytes, nombres)
+}
+
+impl App {
+    fn hoja(&self) -> Ayuda<'_> {
+        self.ui.global::<Ayuda>()
+    }
+
+    pub(super) fn conectar_ayudas(self: &Rc<Self>) {
+        macro_rules! con {
+            (|$app:ident $(, $p:ident)*| $e:expr) => {{
+                let $app = self.clone();
+                move |$($p),*| $e
+            }};
+        }
+        self.ui.global::<Acciones>().on_hacer(con!(|app, id, que| app.hacer(id.into(), &que)));
+        let h = self.hoja();
+        h.on_aceptar(con!(|app| app.aceptar_ayuda()));
+        h.on_cancelar(con!(|app| app.quitar_ayuda()));
+        h.on_copiar(con!(|app| app.copiar_resultado()));
+        h.on_guardar(con!(|app| app.guardar_resultado()));
+        h.on_abrir_carpeta(con!(|app| app.abrir_carpeta()));
+        h.on_convertir(con!(|app, a| app.convertir(&a)));
+        h.on_mas(con!(|app| app.mas_formatos()));
+        self.ui.global::<Opciones>().set_filee(self.ayudas.filee.is_some());
+        // Preguntarle a Filee tarda: sus botones aparecen en cuanto responde.
+        if let Some(filee) = self.ayudas.filee.clone() {
+            thread::spawn(move || {
+                let r = conversor::extensiones(&filee);
+                en_la_ventana(move |app| app.sabe_convertir(r));
+            });
+        }
+    }
+
+    fn sabe_convertir(&self, r: Result<HashSet<String>>) {
+        match r {
+            Ok(c) => {
+                self.vista.poner_convertibles(c);
+                if self.visible.get() {
+                    self.refrescar();
+                }
+            }
+            Err(e) => self.contar(format!("No se puede convertir: {e:#}")),
+        }
+    }
+
+    fn hacer(&self, id: i64, que: &str) {
+        let hecho = (|| -> Result<()> {
+            let e = self.historial.borrow().elemento(id)?.context("ese elemento ya no está")?;
+            if que == "convertir" {
+                self.elegir_formato(e);
+                return Ok(());
+            }
+            let t = trabajo(que, &e, &self.ajustes.borrow())?;
+            match self.historial.borrow().resultado(id, &t.clave)? {
+                Some(ya) => self.ensenar(t.titulo, suelto(ya), ""),
+                None => self.empezar(t),
+            }
+            Ok(())
+        })();
+        if let Err(e) = hecho {
+            self.contar(format!("{e:#}"));
+        }
+    }
+
+    /// Lo hace o, si falta algún modelo, pide permiso para descargarlo.
+    fn empezar(&self, t: Trabajo) {
+        let casa = std::env::home_dir();
+        let (faltan, bytes, nombres) = por_bajar(&t.peticion, &self.ayudas.modelos, casa.as_deref());
+        if faltan.is_empty() {
+            return self.pensar(t);
+        }
+        if bytes == 0 {
+            return self.bajar(t);
+        }
+        self.poner_hoja(
+            DESCARGA,
+            &format!("Descargar {}", megas(bytes)),
+            &format!("Hace falta {}. Solo se descarga esta vez; después funciona sin internet.", nombres.join(" y ")),
+        );
+        self.ayudas.estado.replace(Estado::PorBajar(t));
+    }
+
+    fn bajar(&self, t: Trabajo) {
+        let casa = std::env::home_dir();
+        let (paquetes, bytes, _) = por_bajar(&t.peticion, &self.ayudas.modelos, casa.as_deref());
+        let detalle = if bytes == 0 { "Ya estaba en tu equipo: solo se copia.".into() } else { megas(bytes) };
+        self.poner_hoja(TRABAJANDO, if bytes == 0 { "Preparando el modelo" } else { "Descargando" }, &detalle);
+        self.ayudas.ia.pedir(self.ayudas.nuevo_turno(), Peticion::Bajar { paquetes }, Vec::new());
+        self.ayudas.estado.replace(Estado::Bajando(t));
+    }
+
+    fn pensar(&self, t: Trabajo) {
+        let detalle = if self.ayudas.ia.cargada() { "" } else { "La primera vez tarda un poco más." };
+        self.poner_hoja(TRABAJANDO, t.haciendo, detalle);
+        self.ayudas.ia.pedir(self.ayudas.nuevo_turno(), t.peticion.clone(), t.adjunto.clone());
+        self.ayudas.estado.replace(Estado::Pensando(t));
+    }
+
+    fn respondio(&self, n: u64, r: Respuesta) {
+        if n != self.ayudas.turno.get() {
+            return;
+        }
+        if let Respuesta::Avance(x) = r {
+            return self.hoja().set_avance(x);
+        }
+        match (self.ayudas.estado.take(), r) {
+            (Estado::Bajando(t), Respuesta::Hecho) => self.pensar(t),
+            (Estado::Pensando(t), Respuesta::Texto(x)) => {
+                if x.trim().is_empty() {
+                    return self.poner_hoja_de_fallo("No se encontró ningún texto.", Estado::Fallo(t));
+                }
+                let guardado = self.historial.borrow_mut().guardar_resultado(t.elemento, &t.clave, &x);
+                self.ensenar(t.titulo, suelto(x), "");
+                if let Err(e) = guardado {
+                    self.contar(format!("{e:#}"));
+                }
+            }
+            (Estado::Pensando(_), Respuesta::Hecho) => self.quitar_ayuda(),
+            (Estado::Pensando(t) | Estado::Bajando(t), Respuesta::Fallo(e)) => {
+                self.poner_hoja_de_fallo(&e, Estado::Fallo(t));
+            }
+            (otro, _) => drop(self.ayudas.estado.replace(otro)),
+        }
+    }
+
+    fn elegir_formato(&self, e: Elemento) {
+        let que = match &e.rutas[..] {
+            [r, ..] => r.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            _ => String::new(),
+        };
+        self.poner_hoja(FORMATOS, "Convertir a…", &que);
+        let ya = e.rutas.first().map(|r| extension(r)).unwrap_or_default();
+        let primeros: Vec<_> =
+            conversor::principales(e.tipo).iter().filter(|f| **f != ya).map(|f| f.to_string()).collect();
+        let vacio = primeros.is_empty();
+        self.poner_formatos(primeros);
+        self.hoja().set_hay_mas(true);
+        self.ayudas.estado.replace(Estado::EligeFormato(e));
+        if vacio {
+            self.mas_formatos();
+        }
+    }
+
+    fn poner_formatos(&self, f: Vec<String>) {
+        self.hoja().set_formatos(opciones(f.into_iter().map(|f| (f.clone(), f.to_uppercase()))));
+    }
+
+    fn mas_formatos(&self) {
+        let ext = match &*self.ayudas.estado.borrow() {
+            Estado::EligeFormato(e) => match (e.tipo, e.rutas.first()) {
+                (Tipo::Imagen, _) => "png".into(),
+                (Tipo::Html, _) => "html".into(),
+                (_, Some(r)) => extension(r),
+                _ => return,
+            },
+            _ => return,
+        };
+        let Some(filee) = self.ayudas.filee.clone() else { return };
+        self.hoja().set_hay_mas(false);
+        let n = self.ayudas.nuevo_turno();
+        thread::spawn(move || {
+            let r = conversor::destinos(&filee, &ext);
+            en_la_ventana(move |app| {
+                if app.ayudas.turno.get() == n {
+                    match r {
+                        Ok(f) => app.poner_formatos(f),
+                        Err(e) => app.contar(format!("{e:#}")),
+                    }
+                }
+            });
+        });
+    }
+
+    fn convertir(&self, a: &str) {
+        let Estado::EligeFormato(e) = self.ayudas.estado.take() else { return };
+        let Some(filee) = self.ayudas.filee.clone() else { return };
+        let n = self.ayudas.nuevo_turno();
+        let formato = a.to_owned();
+        let avisar = move |r| en_la_ventana(move |app| app.convirtio(n, r, &formato));
+        let empezada = entrada(&e, &sistema::fecha())
+            .and_then(|(en, _)| Conversion::empezar(filee, en, a.into(), self.ayudas.convertidos.clone(), avisar));
+        match empezada {
+            Ok(c) => {
+                self.poner_hoja(TRABAJANDO, &format!("Convirtiendo a {}", a.to_uppercase()), "");
+                self.ayudas.estado.replace(Estado::Convirtiendo { de: e, _en_marcha: c });
+            }
+            Err(x) => self.poner_hoja_de_fallo(&format!("{x:#}"), Estado::FalloAlConvertir(e)),
+        }
+    }
+
+    fn convirtio(&self, n: u64, r: Result<Vec<PathBuf>>, a: &str) {
+        if n != self.ayudas.turno.get() {
+            return;
+        }
+        let Estado::Convirtiendo { de, .. } = self.ayudas.estado.take() else { return };
+        match r {
+            Ok(rutas) => {
+                let e = convertido(rutas, a);
+                // Con la ventana cerrada, puede haber algo más nuevo en el portapapeles.
+                let copiado = self.visible.get() && portapapeles::escribir(&e).is_ok();
+                let detalle = match (copiado, e.rutas.is_empty()) {
+                    (true, true) => "Ya está copiado.",
+                    (true, false) => "Ya está copiado. También queda en la carpeta Calco de Descargas.",
+                    (false, true) => "",
+                    (false, false) => "Está en la carpeta Calco de Descargas.",
+                };
+                self.ensenar("Convertido", e, detalle);
+            }
+            Err(e) => self.poner_hoja_de_fallo(&format!("{e:#}"), Estado::FalloAlConvertir(de)),
+        }
+    }
+
+    fn ensenar(&self, titulo: &str, e: Elemento, detalle: &str) {
+        self.poner_hoja(RESULTADO, titulo, detalle);
+        let h = self.hoja();
+        h.set_archivo(!e.rutas.is_empty());
+        let nombre = |r: &PathBuf| r.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        h.set_texto(match e.rutas.len() {
+            0 => match e.texto.char_indices().nth(A_LA_VISTA) {
+                Some((i, _)) => {
+                    format!("{}…\n\n(Aquí se ve el principio; al copiarlo va entero.)", &e.texto[..i]).into()
+                }
+                None => (&e.texto).into(),
+            },
+            n if n > 4 => format!("{n} archivos").into(),
+            _ => e.rutas.iter().map(nombre).collect::<Vec<_>>().join("\n").into(),
+        });
+        self.ayudas.estado.replace(Estado::Listo(e));
+    }
+
+    fn poner_hoja(&self, estado: i32, titulo: &str, detalle: &str) {
+        let h = self.hoja();
+        h.set_titulo(titulo.into());
+        h.set_detalle(detalle.into());
+        h.set_avance(-1.0);
+        h.set_estado(estado);
+    }
+
+    fn poner_hoja_de_fallo(&self, por: &str, estado: Estado) {
+        self.poner_hoja(FALLO, "No se pudo", por);
+        self.ayudas.estado.replace(estado);
+    }
+
+    /// Enter o el botón principal de la hoja.
+    fn aceptar_ayuda(&self) {
+        match self.ayudas.estado.take() {
+            Estado::PorBajar(t) => self.bajar(t),
+            Estado::Fallo(t) => self.empezar(t),
+            Estado::FalloAlConvertir(e) => self.elegir_formato(e),
+            Estado::Listo(e) => {
+                self.pegar_elemento(&e);
+                // Si no se pudo pegar, el resultado sigue a la vista.
+                if self.visible.get() {
+                    self.ayudas.estado.replace(Estado::Listo(e));
+                }
+            }
+            otro => drop(self.ayudas.estado.replace(otro)),
+        }
+    }
+
+    fn quitar_ayuda(&self) {
+        self.ayudas.cancelar();
+        let h = self.hoja();
+        h.set_estado(NADA);
+        h.set_texto("".into());
+    }
+
+    /// Al cerrar la ventana: lo que está en marcha sigue, y se verá al volver a abrirla.
+    pub(super) fn dejar_ayuda(&self) {
+        if self.hoja().get_estado() != TRABAJANDO {
+            self.quitar_ayuda();
+        }
+    }
+
+    fn copiar_resultado(&self) {
+        let r = match &*self.ayudas.estado.borrow() {
+            Estado::Listo(e) => portapapeles::escribir(e),
+            _ => return,
+        };
+        self.contar(r.map_or_else(|e| format!("{e:#}"), |()| "Copiado".into()));
+    }
+
+    fn guardar_resultado(&self) {
+        let t = match &*self.ayudas.estado.borrow() {
+            Estado::Listo(e) => e.texto.clone(),
+            _ => return,
+        };
+        self.quitar_ayuda();
+        self.guardar_texto(t);
+    }
+
+    fn abrir_carpeta(&self) {
+        let ruta = match &*self.ayudas.estado.borrow() {
+            Estado::Listo(e) => e.rutas.first().cloned(),
+            _ => None,
+        };
+        if let Some(r) = ruta {
+            // El Explorador no entiende las comillas que pone Rust.
+            let abierto =
+                sistema::programa("explorer.exe".as_ref()).raw_arg(format!("/select,\"{}\"", r.display())).spawn();
+            if let Err(e) = abierto {
+                self.contar(format!("No se pudo abrir la carpeta: {e}"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use calco_nucleo::ia::{Transcriptor, Voz};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn cada_boton_pide_lo_suyo() {
+        let d = TempDir::new().unwrap();
+        let audio = d.path().join("nota.m4a");
+        fs::write(&audio, "x").unwrap();
+        let mut a = Ajustes { voz: Voz::Supertonic, ..Default::default() };
+        let t = trabajo("traducir", &suelto("hola".into()), &a).unwrap();
+        assert_eq!((t.peticion, t.clave.as_str()), (Peticion::Traducir { texto: "hola".into() }, "traducir"));
+        let t = trabajo("escuchar", &suelto("hola".into()), &a).unwrap();
+        assert_eq!(t.peticion, Peticion::Escuchar { texto: "hola".into(), con: Voz::Supertonic });
+        assert_eq!(t.clave, "", "leer no deja nada que guardar");
+
+        let e = Elemento { rutas: vec![audio.clone()], ..suelto(String::new()) };
+        let uno = trabajo("transcribir", &e, &a).unwrap().clave;
+        assert_eq!(trabajo("transcribir", &e, &a).unwrap().clave, uno);
+        a.transcriptor = Transcriptor::Cohere;
+        assert_ne!(trabajo("transcribir", &e, &a).unwrap().clave, uno, "otro modelo, otro resultado");
+
+        let png = d.path().join("x.png");
+        fs::write(&png, "png").unwrap();
+        let e = Elemento { imagen: Some(png), tipo: Tipo::Imagen, ..suelto(String::new()) };
+        assert_eq!(trabajo("texto", &e, &a).unwrap().adjunto, b"png");
+        assert!(trabajo("bailar", &e, &a).is_err());
+    }
+
+    #[test]
+    fn md_y_txt_quedan_como_texto() {
+        let d = TempDir::new().unwrap();
+        let r = d.path().join("a.txt");
+        fs::write(&r, "\u{feff}Mañana\r\n").unwrap();
+        assert_eq!(convertido(vec![r.clone()], "txt").texto, "Mañana");
+        let pdf = convertido(vec![r.clone()], "pdf");
+        assert_eq!((pdf.rutas, pdf.texto), (vec![r], String::new()));
+    }
+
+    #[test]
+    fn solo_se_descarga_lo_que_falta() {
+        let (m, casa) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let p = Peticion::Traducir { texto: "x".into() };
+        let (faltan, todo, nombres) = por_bajar(&p, m.path(), Some(casa.path()));
+        assert_eq!(faltan, [Paquete::Motor, Paquete::Versor]);
+        assert_eq!(nombres, ["ONNX Runtime", "VersorMT-EU10"]);
+        for a in Paquete::Motor.archivos() {
+            let c = Paquete::Motor.carpeta(m.path());
+            fs::create_dir_all(&c).unwrap();
+            fs::File::create(c.join(a.nombre)).unwrap().set_len(a.bytes).unwrap();
+        }
+        let (faltan, menos, _) = por_bajar(&p, m.path(), Some(casa.path()));
+        assert_eq!(faltan, [Paquete::Versor]);
+        assert!(menos < todo && menos > 100_000_000);
+        // Las voces de Windows no necesitan nada.
+        let p = Peticion::Escuchar { texto: "x".into(), con: Voz::Windows };
+        assert_eq!(por_bajar(&p, m.path(), None).1, 0);
+    }
+}

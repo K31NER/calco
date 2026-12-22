@@ -36,7 +36,7 @@ fn traer(a: &Archivo, carpeta: &Path, usuario: Option<&Path>, sumar: &mut dyn Fn
     let destino = carpeta.join(a.nombre);
     let parte = carpeta.join(format!("{}.parte", a.nombre));
     let borrar = Limpiar(parte.clone());
-    if let Some(aqui) = usuario.and_then(|u| ya_esta(a, u)) {
+    if let Some(aqui) = usuario.and_then(|u| a.en_este_equipo(u)) {
         // Copiarlo también comprueba que no cambió mientras tanto.
         if copiar(File::open(&aqui)?, &parte, a.bytes, a.sha256, &mut |_| {}).is_ok() {
             sumar(a.descarga());
@@ -96,17 +96,6 @@ fn copiar(mut de: impl Read, a: &Path, bytes: u64, huella: &str, sumar: &mut dyn
     ensure!(format!("{:x}", h.finalize()) == huella, "el archivo no es el esperado");
     f.sync_all()?;
     Ok(())
-}
-
-/// Dónde está ya este archivo, si está.
-fn ya_esta(a: &Archivo, usuario: &Path) -> Option<PathBuf> {
-    let vale = |r: PathBuf| r.metadata().is_ok_and(|m| m.is_file() && m.len() == a.bytes).then_some(r);
-    a.local.iter().find_map(|l| match l.split_once("/*/") {
-        None => vale(usuario.join(l)),
-        Some((antes, luego)) => {
-            fs::read_dir(usuario.join(antes)).ok()?.flatten().find_map(|c| vale(c.path().join(luego)))
-        }
-    })
 }
 
 #[cfg(test)]

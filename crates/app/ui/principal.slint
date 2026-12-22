@@ -2,9 +2,10 @@ import { Tema } from "tema.slint";
 import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
 import { Acciones, Listado } from "listado.slint";
 import { Menu, Opciones, PaginaAjustes } from "ajustes.slint";
+import { Ayuda, PaginaAyuda } from "ayuda.slint";
 import { Casilla, Guardados, PaginaGuardados } from "guardados.slint";
 
-export { Acciones, Casilla, Fila, Guardados, Opciones, Tema }
+export { Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Tema }
 
 component Buscador inherits Rectangle {
     in property <bool> foco;
@@ -77,6 +78,16 @@ export component Principal inherits Window {
         }
     }
 
+    // Mientras se hace algo con un elemento, no se ve nada más.
+    property <int> ayuda: Ayuda.estado;
+    changed ayuda => {
+        if (self.ayuda == 0) {
+            buscador.focus();
+        } else {
+            teclas.focus();
+        }
+    }
+
     public function preparar() {
         root.menu = false;
         root.aviso = "";
@@ -84,7 +95,10 @@ export component Principal inherits Window {
         listado.elegido = 0;
         listado.al-principio();
         // Lo que se estaba escribiendo no se pierde por mirar otra ventana.
-        if (Guardados.hoja != 1 && Guardados.hoja != 2) {
+        if (Ayuda.estado != 0) {
+            root.pestana = 0;
+            teclas.focus();
+        } else if (Guardados.hoja != 1 && Guardados.hoja != 2) {
             Guardados.hoja = 0;
             root.pestana = 0;
             buscador.focus();
@@ -126,7 +140,9 @@ export component Principal inherits Window {
     teclas := FocusScope {
         capture-key-pressed(e) => {
             if (e.text == Key.Escape) {
-                if (root.menu) {
+                if (Ayuda.estado != 0) {
+                    Ayuda.cancelar();
+                } else if (root.menu) {
                     root.menu = false;
                     pagina.enfocar-selector();
                 } else if (Guardados.menu) {
@@ -138,6 +154,14 @@ export component Principal inherits Window {
                     root.cerrar();
                 }
                 return accept;
+            }
+            if (Ayuda.estado != 0) {
+                // Con el foco en un botón, Enter es para el botón.
+                if (e.text == Key.Return && teclas.has-focus) {
+                    Ayuda.aceptar();
+                    return accept;
+                }
+                return reject;
             }
             if (root.menu || root.preguntar || root.pestana == 2) {
                 return reject;
@@ -217,7 +241,7 @@ export component Principal inherits Window {
         }
         // Lo que nadie ha usado: si es una letra, se busca.
         key-pressed(e) => {
-            if (root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
+            if (Ayuda.estado == 0 && root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
                 buscador.focus();
                 root.busca += e.text;
                 root.buscar(root.busca);
@@ -227,6 +251,7 @@ export component Principal inherits Window {
         }
 
         VerticalLayout {
+            visible: Ayuda.estado == 0;
             // Cabecera de Foco: una sola fila.
             cabecera := Rectangle {
                 height: root.foco ? 53px : root.pestana != 2 ? 97px : 55px;
@@ -297,6 +322,8 @@ export component Principal inherits Window {
                 }
             }
         }
+
+        if Ayuda.estado != 0: PaginaAyuda { }
 
         if root.menu: TouchArea {
             clicked => { root.menu = false; }

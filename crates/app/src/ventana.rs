@@ -2,12 +2,16 @@
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::{Component, Path, PathBuf, Prefix},
     rc::Rc,
 };
 
 use anyhow::Result;
-use calco_nucleo::{Ajustes, Atajo, Diseno, Elemento, Limpieza, Tamano, Tema, Tipo};
+use calco_nucleo::{
+    Ajustes, Atajo, Diseno, Elemento, Limpieza, Reposo, Tamano, Tema, Tipo,
+    ia::{Transcriptor, Voz},
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
     ComponentHandle,
@@ -40,6 +44,7 @@ pub struct Fila {
     pub miniatura: Option<PathBuf>,
     /// Falso si el archivo original ya no está.
     pub disponible: bool,
+    pub acciones: Vec<(&'static str, &'static str)>,
 }
 
 pub fn fila(e: &Elemento, ahora: i64) -> Fila {
@@ -63,7 +68,28 @@ pub fn fila(e: &Elemento, ahora: i64) -> Fila {
         fijado: e.fijado,
         miniatura: e.miniatura.clone(),
         disponible: e.rutas.iter().chain(&e.imagen).all(|r| esta(r)),
+        acciones: Vec::new(),
     }
+}
+
+/// Lo que se puede hacer con él, además de pegarlo: qué es y cómo se llama.
+pub fn acciones(e: &Elemento, convertibles: &HashSet<String>) -> Vec<(&'static str, &'static str)> {
+    let suelto = match &e.rutas[..] {
+        [r] => r.extension().is_some_and(|x| convertibles.contains(&x.to_string_lossy().to_lowercase())),
+        _ => false,
+    };
+    let (mut v, convierte) = match e.tipo {
+        Tipo::Texto => (vec![("traducir", "Traducir"), ("escuchar", "Escuchar")], false),
+        Tipo::Comando | Tipo::Enlace => (vec![], false),
+        Tipo::Html => (vec![("traducir", "Traducir")], !convertibles.is_empty()),
+        Tipo::Imagen => (vec![("texto", "Sacar texto")], !convertibles.is_empty()),
+        Tipo::Audio if e.rutas.len() == 1 => (vec![("transcribir", "Transcribir")], suelto),
+        Tipo::Audio | Tipo::Archivo => (vec![], suelto),
+    };
+    if convierte {
+        v.push(("convertir", "Convertir"));
+    }
+    v
 }
 
 /// Las rutas de red no se miran: si el servidor no responde, la ventana se quedaría parada.
@@ -156,11 +182,28 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
             Ok(n) => a.limpieza = Limpieza::CadaDias(n.clamp(2, 7)),
             Err(_) => return false,
         },
+        ("transcriptor", "whistle") => a.transcriptor = Transcriptor::Whistle,
+        ("transcriptor", "cohere") => a.transcriptor = Transcriptor::Cohere,
+        ("voz", "windows") => a.voz = Voz::Windows,
+        ("voz", "supertonic") => a.voz = Voz::Supertonic,
+        ("reposo", "2") => a.reposo = Reposo::Dos,
+        ("reposo", "5") => a.reposo = Reposo::Cinco,
+        ("reposo", "15") => a.reposo = Reposo::Quince,
         ("atajo", "winv") => a.atajo = Some(Atajo::WinV),
         ("atajo", "ctrlaltv") => a.atajo = Some(Atajo::CtrlAltV),
         _ => return false,
     }
     *a != antes
+}
+
+/// Una lista de botones: qué es cada uno y cómo se llama.
+pub fn opciones(v: impl Iterator<Item = (String, String)>) -> slint::ModelRc<ui::Opcion> {
+    let una = |(valor, nombre): (String, String)| ui::Opcion {
+        valor: valor.into(),
+        nombre: nombre.into(),
+        nota: Default::default(),
+    };
+    slint::ModelRc::new(slint::VecModel::from(v.map(una).collect::<Vec<_>>()))
 }
 
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
@@ -176,6 +219,8 @@ pub struct Vista {
     ui: slint::Weak<Principal>,
     filas: Rc<RefCell<Vec<Fila>>>,
     ajustes: RefCell<Ajustes>,
+    /// Las extensiones que se pueden convertir. Vacío si no está Filee.
+    convertibles: RefCell<HashSet<String>>,
 }
 
 impl Vista {
@@ -190,7 +235,7 @@ impl Vista {
         ui.on_es_letra(|t| {
             t.chars().next().is_some_and(|c| !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c))
         });
-        Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default() }
+        Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default(), convertibles: RefCell::default() }
     }
 
     /// Cambia los elementos que se ven. Sigue elegido el mismo, aunque cambie de sitio; con
@@ -198,7 +243,10 @@ impl Vista {
     pub fn poner(&self, elementos: Vec<Elemento>, ahora: i64) {
         let elegido = self.ui.upgrade().map_or(0, |ui| ui.get_elegido().max(0) as usize);
         let id = if elegido > 0 { self.filas.borrow().get(elegido).map(|f| f.id) } else { None };
-        *self.filas.borrow_mut() = elementos.iter().map(|e| fila(e, ahora)).collect();
+        *self.filas.borrow_mut() = elementos
+            .iter()
+            .map(|e| Fila { acciones: acciones(e, &self.convertibles.borrow()), ..fila(e, ahora) })
+            .collect();
         self.colocar();
         if let Some(id) = id {
             self.elegir(id);
@@ -210,6 +258,11 @@ impl Vista {
         if let (Some(ui), Some(i)) = (self.ui.upgrade(), self.filas.borrow().iter().position(|f| f.id == id)) {
             ui.set_elegido(i as i32);
         }
+    }
+
+    /// Lo que Filee sabe leer. Se verá la próxima vez que se pongan los elementos.
+    pub fn poner_convertibles(&self, c: HashSet<String>) {
+        self.convertibles.replace(c);
     }
 
     fn colocar(&self) {
@@ -227,7 +280,7 @@ impl Vista {
             con_miniatura: f.miniatura.is_some(),
             disponible: f.disponible,
             guardable: matches!(f.tipo, Tipo::Texto | Tipo::Comando | Tipo::Enlace | Tipo::Html),
-            acciones: slint::ModelRc::default(),
+            acciones: opciones(f.acciones.iter().map(|&(v, n)| (v.into(), n.into()))),
             y,
             alto,
         };
@@ -264,6 +317,9 @@ impl Vista {
             Some(Atajo::CtrlAltV) => "ctrlaltv".into(),
             None => "".into(),
         });
+        o.set_transcriptor(if a.transcriptor == Transcriptor::Cohere { "cohere" } else { "whistle" }.into());
+        o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
+        o.set_reposo(a.reposo.minutos().to_string().into());
         let (ancho, alto) = lados(a.tamano);
         ui.set_ancho(ancho);
         ui.set_alto(alto);
@@ -434,5 +490,27 @@ mod tests {
         let antes = a.clone();
         assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
         assert_eq!(a, antes);
+    }
+
+    #[test]
+    fn cada_tipo_ofrece_lo_suyo() {
+        let de = |tipo, rutas: &[&str], c: &[&str]| {
+            let e = Elemento { rutas: rutas.iter().map(PathBuf::from).collect(), ..elemento(tipo, "x") };
+            let c = c.iter().map(|c| c.to_string()).collect();
+            acciones(&e, &c).into_iter().map(|a| a.0).collect::<Vec<_>>().join(" ")
+        };
+        let con = &["png", "m4a", "docx"][..];
+        assert_eq!(de(Tipo::Texto, &[], con), "traducir escuchar");
+        assert_eq!(de(Tipo::Comando, &[], con) + &de(Tipo::Enlace, &[], con), "");
+        assert_eq!(de(Tipo::Html, &[], con), "traducir convertir");
+        assert_eq!(de(Tipo::Imagen, &[], con), "texto convertir");
+        assert_eq!(de(Tipo::Audio, &["C:/a.M4A"], con), "transcribir convertir");
+        assert_eq!(de(Tipo::Audio, &["C:/a.opus"], con), "transcribir");
+        assert_eq!(de(Tipo::Audio, &["C:/a.m4a", "C:/b.m4a"], con), "");
+        assert_eq!(de(Tipo::Archivo, &["C:/a.docx"], con), "convertir");
+        assert_eq!(de(Tipo::Archivo, &["C:/a.exe"], con) + &de(Tipo::Archivo, &["C:/carpeta"], con), "");
+        // Sin Filee no se ofrece convertir.
+        assert_eq!(de(Tipo::Imagen, &[], &[]), "texto");
+        assert_eq!(de(Tipo::Audio, &["C:/a.m4a"], &[]), "transcribir");
     }
 }

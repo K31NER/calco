@@ -1,6 +1,6 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|dias|pregunta|aviso] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|dias|pregunta|aviso|ia|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
@@ -41,7 +41,11 @@ fn ejemplos(miniatura: Option<PathBuf>) -> Vec<Elemento> {
         imagen: None,
         miniatura: miniatura.clone().filter(|_| tipo == Tipo::Imagen),
         medidas: (tipo == Tipo::Imagen).then_some((1077, 595)),
-        rutas: if tipo == Tipo::Archivo { vec!["C:/no/existe/informe.pdf".into()] } else { vec![] },
+        rutas: match tipo {
+            Tipo::Archivo => vec!["C:/no/existe/informe.pdf".into()],
+            Tipo::Audio => vec![r"\\equipo\nota-de-voz.m4a".into()],
+            _ => vec![],
+        },
         fijado: i == 0,
         copiado: -min * MIN,
     };
@@ -97,6 +101,45 @@ fn guardados(ui: &Principal, hay: &impl Fn(&str) -> bool) -> Result<()> {
     Ok(())
 }
 
+/// Las hojas de la IA y del conversor.
+fn ayuda(ui: &Principal, hay: &impl Fn(&str) -> bool) {
+    let a = ui.global::<crate::ui::Ayuda>();
+    let texto = "La reunión se ha trasladado al jueves a las diez de la mañana. Por favor, traigan el presupuesto impreso, el contrato firmado y la lista de invitados.\n\nGracias. ¡Nos vemos mañana!";
+    for (que, estado, titulo, detalle, texto) in [
+        ("trabajando", 1, "Transcribiendo", "La primera vez tarda un poco más.", ""),
+        ("resultado", 2, "Traducción", "", texto),
+        (
+            "archivo",
+            2,
+            "Convertido",
+            "Ya está copiado. También queda en la carpeta Calco de Descargas.",
+            "Imagen 2026-12-22 10.15.03.webp",
+        ),
+        (
+            "descarga",
+            3,
+            "Descargar 148 MB",
+            "Hace falta ONNX Runtime y VersorMT-EU10. Solo se descarga esta vez; después funciona sin internet.",
+            "",
+        ),
+        ("formatos", 4, "Convertir a…", "nota-de-voz.m4a", ""),
+        ("fallo", 5, "No se pudo", "No se oye ninguna voz en el audio", ""),
+    ] {
+        if hay(que) {
+            a.set_titulo(titulo.into());
+            a.set_detalle(detalle.into());
+            a.set_texto(texto.into());
+            a.set_archivo(que == "archivo");
+            a.set_avance(0.4);
+            a.set_hay_mas(true);
+            a.set_formatos(ventana::opciones(
+                ["mp3", "wav", "ogg", "flac", "opus"].map(|f| (f.into(), f.to_uppercase())).into_iter(),
+            ));
+            a.set_estado(estado);
+        }
+    }
+}
+
 pub fn correr(args: &[String]) -> Result<()> {
     ventana::preparar_slint()?;
     let ui = Principal::new()?;
@@ -114,6 +157,7 @@ pub fn correr(args: &[String]) -> Result<()> {
     }
     let vista = Vista::nueva(&ui);
     vista.poner_ajustes(&ajustes);
+    vista.poner_convertibles(["pdf", "m4a"].map(String::from).into());
     let mini = args.iter().find(|a| a.ends_with(".mini.png")).map(PathBuf::from);
     vista.poner(if hay("vacio") { vec![] } else { ejemplos(mini) }, 0);
     ui.global::<Acciones>().on_pegar(|_| {});
@@ -122,8 +166,9 @@ pub fn correr(args: &[String]) -> Result<()> {
     vista.vestir(&ajustes);
     ui.invoke_preparar();
     ui.set_elegido(2);
-    ui.set_pestana(if hay("ajustes") || hay("menu") || hay("dias") { 2 } else { 0 });
+    ui.set_pestana(if hay("ajustes") || hay("ia") || hay("menu") || hay("dias") { 2 } else { 0 });
     guardados(&ui, &hay)?;
+    ayuda(&ui, &hay);
     ui.set_menu(hay("menu"));
     ui.set_preguntar(hay("pregunta"));
     if hay("aviso") {

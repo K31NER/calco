@@ -145,6 +145,21 @@ impl Historial {
         Ok(self.con.query_row(consulta, [id], |f| self.leer(f)).optional()?)
     }
 
+    /// Lo que ya se sacó de un elemento: su traducción, su transcripción…
+    pub fn resultado(&self, id: i64, que: &str) -> Result<Option<String>> {
+        let consulta = "SELECT texto FROM resultados WHERE elemento = ?1 AND que = ?2";
+        Ok(self.con.query_row(consulta, params![id, que], |f| f.get(0)).optional()?)
+    }
+
+    /// Lo guarda para no repetir el trabajo. Si el elemento ya no está, no hace nada.
+    pub fn guardar_resultado(&mut self, id: i64, que: &str, texto: &str) -> Result<()> {
+        self.con.execute(
+            "INSERT OR REPLACE INTO resultados (elemento, que, texto) SELECT id, ?2, ?3 FROM elementos WHERE id = ?1",
+            params![id, que, texto],
+        )?;
+        Ok(())
+    }
+
     pub fn fijar(&mut self, id: i64, fijado: bool) -> Result<()> {
         self.con.execute("UPDATE elementos SET fijado = ?2 WHERE id = ?1", params![id, fijado])?;
         Ok(())
@@ -251,7 +266,10 @@ fn conectar(base: &Path) -> rusqlite::Result<Connection> {
         return Err(rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CORRUPT), Some(estado)));
     }
     // secure_delete: lo borrado se sobrescribe, no queda en las páginas libres.
-    con.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")?;
+    con.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;
+         PRAGMA foreign_keys = ON;",
+    )?;
     let t = con.transaction_with_behavior(TransactionBehavior::Immediate)?;
     t.execute_batch(
         "CREATE TABLE IF NOT EXISTS elementos (
@@ -267,6 +285,12 @@ fn conectar(base: &Path) -> rusqlite::Result<Connection> {
             rutas TEXT NOT NULL,
             fijado INTEGER NOT NULL DEFAULT 0,
             copiado INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS resultados (
+            elemento INTEGER NOT NULL REFERENCES elementos (id) ON DELETE CASCADE,
+            que TEXT NOT NULL,
+            texto TEXT NOT NULL,
+            PRIMARY KEY (elemento, que)
         );
         CREATE INDEX IF NOT EXISTS orden ON elementos (fijado DESC, copiado DESC, id DESC);
         PRAGMA user_version = 1;",

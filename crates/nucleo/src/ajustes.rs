@@ -5,7 +5,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{Apertura, archivo, historial::apartar};
+use crate::{
+    Apertura, archivo,
+    historial::apartar,
+    ia::{Transcriptor, Voz},
+};
 
 const ARCHIVO: &str = "ajustes.json";
 
@@ -47,6 +51,25 @@ pub enum Limpieza {
     CadaDias(u8),
 }
 
+/// Cuánto tiempo sin usarse se queda cargada la IA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Reposo {
+    Dos,
+    #[default]
+    Cinco,
+    Quince,
+}
+
+impl Reposo {
+    pub fn minutos(self) -> u8 {
+        match self {
+            Reposo::Dos => 2,
+            Reposo::Cinco => 5,
+            Reposo::Quince => 15,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ajustes {
@@ -56,6 +79,9 @@ pub struct Ajustes {
     /// `None` la primera vez: hay que preguntar.
     pub atajo: Option<Atajo>,
     pub limpieza: Limpieza,
+    pub transcriptor: Transcriptor,
+    pub voz: Voz,
+    pub reposo: Reposo,
     /// Inicio de sesión de Windows en el que se limpió por última vez; 0 si no se sabe.
     pub sesion: i64,
 }
@@ -105,6 +131,7 @@ mod tests {
         let (a, _) = Ajustes::leer(d.path()).unwrap();
         assert_eq!((a.diseno, a.tema, a.tamano), (Diseno::Foco, Tema::Windows, Tamano::M));
         assert_eq!((a.atajo, a.limpieza, a.sesion), (None, Limpieza::CadaDia, 0));
+        assert_eq!((a.transcriptor, a.voz, a.reposo), (Transcriptor::Whistle, Voz::Windows, Reposo::Cinco));
     }
 
     #[test]
@@ -116,6 +143,9 @@ mod tests {
             tamano: Tamano::L,
             atajo: Some(Atajo::WinV),
             limpieza: Limpieza::CadaDias(5),
+            transcriptor: Transcriptor::Cohere,
+            voz: Voz::Supertonic,
+            reposo: Reposo::Quince,
             sesion: 7,
         };
         a.guardar(d.path()).unwrap();

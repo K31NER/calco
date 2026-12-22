@@ -1,5 +1,5 @@
 import { Tema } from "tema.slint";
-import { Boton, Icono, Opcion, Segmentos, Selector } from "piezas.slint";
+import { Barra, Boton, Icono, Opcion, Segmentos, Selector } from "piezas.slint";
 
 export global Opciones {
     in property <string> diseno: "foco";
@@ -8,6 +8,11 @@ export global Opciones {
     in property <string> limpieza: "dia";
     in property <int> dias: 3;
     in property <string> atajo: "winv";
+    in property <string> transcriptor: "whistle";
+    in property <string> voz: "windows";
+    in property <string> reposo: "5";
+    // Filee está instalado.
+    in property <bool> filee: true;
     callback cambiar(string, string);
     callback limpiar();
     callback abrir-windows();
@@ -65,7 +70,7 @@ export component PaginaAjustes inherits Rectangle {
         boton-limpieza.focus();
     }
     clip: true;
-    Flickable {
+    zona := Flickable {
         x: 11px;
         width: parent.width - 22px;
         height: parent.height;
@@ -161,6 +166,43 @@ export component PaginaAjustes inherits Rectangle {
             Grupo {
                 Renglon {
                     primero: true;
+                    nombre: "Transcribir con";
+                    Segmentos {
+                        opciones: [{ valor: "whistle", nombre: "Whistle" }, { valor: "cohere", nombre: "Cohere Nano" }];
+                        valor: Opciones.transcriptor;
+                        elegir(v) => { Opciones.cambiar("transcriptor", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Leer con";
+                    Segmentos {
+                        opciones: [{ valor: "windows", nombre: "Windows" }, { valor: "supertonic", nombre: "Supertonic" }];
+                        valor: Opciones.voz;
+                        elegir(v) => { Opciones.cambiar("voz", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Soltar la IA tras";
+                    Segmentos {
+                        opciones: [
+                            { valor: "2", nombre: "2 min" },
+                            { valor: "5", nombre: "5 min" },
+                            { valor: "15", nombre: "15 min" },
+                        ];
+                        valor: Opciones.reposo;
+                        elegir(v) => { Opciones.cambiar("reposo", v); }
+                    }
+                }
+                Renglon {
+                    nota: true;
+                    nombre: Opciones.filee
+                        ? "Todo se hace en tu equipo. Lo convertido queda en Descargas, en la carpeta Calco."
+                        : "Todo se hace en tu equipo. Para convertir archivos, instala Filee.";
+                }
+            }
+            Grupo {
+                Renglon {
+                    primero: true;
                     nombre: "Atajo";
                     Segmentos {
                         opciones: [{ valor: "winv", nombre: "Win + V" }, { valor: "ctrlaltv", nombre: "Ctrl + Alt + V" }];
@@ -178,7 +220,21 @@ export component PaginaAjustes inherits Rectangle {
                     }
                 }
             }
+            Text {
+                text: "Traducción: Built with versorMT-EU10 by Software Mansion S.A.";
+                color: Tema.texto3;
+                font-size: 11.5px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
         }
+    }
+    Barra {
+        x: parent.width - 6px;
+        y: 4px;
+        height: parent.height - 8px;
+        desplazado: -zona.content-y;
+        total: contenido.preferred-height;
     }
 }
 

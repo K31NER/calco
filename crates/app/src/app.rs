@@ -3,6 +3,7 @@
 //! Todo ocurre en el hilo de la ventana. Los demás hilos (portapapeles, atajo, bandeja)
 //! solo mandan avisos con [`en_la_ventana`].
 
+mod ayudas;
 mod carpetas;
 
 use std::{
@@ -66,6 +67,7 @@ pub struct App {
     /// La carpeta abierta en Guardados.
     abierta: Cell<Option<u32>>,
     pendiente_hoja: RefCell<carpetas::Pendiente>,
+    ayudas: ayudas::Ayudas,
     vigia: RefCell<Option<Vigia>>,
     escucha: RefCell<Option<Escucha>>,
     destino: Cell<Destino>,
@@ -76,8 +78,17 @@ pub struct App {
     pendiente: RefCell<Option<String>>,
 }
 
+/// Dónde guarda Calco cada cosa.
+pub struct Lugares {
+    pub datos: PathBuf,
+    pub modelos: PathBuf,
+    /// Lo que se convierte.
+    pub convertidos: PathBuf,
+}
+
 /// Arranca Calco y no vuelve hasta que se cierra.
-pub fn correr(carpeta: PathBuf) -> Result<()> {
+pub fn correr(lugares: Lugares) -> Result<()> {
+    let carpeta = lugares.datos;
     let (historial, apertura) = Historial::abrir(&carpeta)?;
     let (ajustes, apertura_ajustes) = Ajustes::leer(&carpeta)?;
     let (guardados, apertura_guardados) = Guardados::abrir(&carpeta)?;
@@ -86,6 +97,7 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
     sistema::quitar_entrada_directa();
     let vista = Vista::nueva(&ui);
     vista.poner_ajustes(&ajustes);
+    let ayudas = ayudas::Ayudas::nuevas(lugares.modelos, lugares.convertidos, ajustes.reposo)?;
     let app = Rc::new(App {
         ui,
         vista,
@@ -95,6 +107,7 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
         guardados: RefCell::new(guardados),
         abierta: Cell::default(),
         pendiente_hoja: RefCell::default(),
+        ayudas,
         vigia: RefCell::default(),
         escucha: RefCell::default(),
         destino: Cell::default(),
@@ -116,6 +129,7 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
     }
     app.conectar();
     app.conectar_carpetas();
+    app.conectar_ayudas();
     let _frente = pegar::recordar_frente();
     APP.set(Some(app.clone()));
 
@@ -139,6 +153,7 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
     // Suelta los hilos y la base de datos antes de salir.
     app.vigia.take();
     app.escucha.take();
+    app.ayudas.cancelar();
     APP.take();
     Ok(())
 }
@@ -306,6 +321,7 @@ impl App {
 
     fn cerrar(&self) {
         if self.visible.replace(false) {
+            self.dejar_ayuda();
             let _ = self.ui.hide();
         }
     }
@@ -359,6 +375,7 @@ impl App {
         self.guardar_ajustes();
         self.vista.poner_ajustes(&nuevos);
         self.vista.vestir(&nuevos);
+        self.ayudas.reposar(nuevos.reposo);
         if clave == "tamano"
             && let Some(h) = ventana::hwnd(&self.ui)
         {

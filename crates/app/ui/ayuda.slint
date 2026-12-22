@@ -1,0 +1,249 @@
+import { Tema } from "tema.slint";
+import { Barra, Boton, BotonIcono, Icono, Opcion } from "piezas.slint";
+import { Cabecera, CampoLargo } from "guardados.slint";
+
+// Lo que se está haciendo con algo copiado: sacar texto, traducir, convertir…
+export global Ayuda {
+    // 0 nada, 1 trabajando, 2 resultado, 3 confirmar descarga, 4 elegir formato, 5 no se pudo.
+    in-out property <int> estado;
+    in-out property <string> titulo;
+    in-out property <string> detalle;
+    // De 0 a 1; negativo si no se sabe.
+    in-out property <float> avance: -1;
+    in-out property <string> texto;
+    // El resultado es un archivo, no un texto.
+    in-out property <bool> archivo;
+    in-out property <[Opcion]> formatos;
+    in-out property <bool> hay-mas;
+    // Descargar, pegar o reintentar, según el estado.
+    callback aceptar();
+    callback cancelar();
+    callback copiar();
+    callback guardar();
+    callback abrir-carpeta();
+    callback convertir(string);
+    callback mas();
+}
+
+component Progreso inherits Rectangle {
+    in property <float> avance;
+    property <float> fase: mod(animation-tick(), 1.4s) / 1.4s;
+    height: 5px;
+    border-radius: 2.5px;
+    background: Tema.capa2;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-value: round(max(root.avance, 0) * 100) + " %";
+    if root.avance >= 0: Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.avance, 0.02, 1);
+        border-radius: 2.5px;
+        background: Tema.acento;
+    }
+    // Sin saber cuánto falta, un tramo que pasa.
+    if root.avance < 0: Rectangle {
+        width: parent.width * 0.35;
+        x: (parent.width + self.width) * root.fase - self.width;
+        border-radius: 2.5px;
+        background: Tema.acento;
+    }
+}
+
+component Centrado inherits VerticalLayout {
+    in property <string> titulo;
+    in property <string> detalle;
+    alignment: center;
+    spacing: 14px;
+    padding: 16px;
+    Text {
+        text: root.titulo;
+        color: Tema.texto;
+        font-size: 17px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.detalle != "": Text {
+        text: root.detalle;
+        color: Tema.texto2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    @children
+}
+
+component Formatos inherits VerticalLayout {
+    property <length> ancho: (zona.width - 3 * 6px) / 4;
+    property <length> total: ceil(Ayuda.formatos.length / 4) * 40px;
+    Cabecera {
+        texto: Ayuda.titulo;
+        volver => { Ayuda.cancelar(); }
+    }
+    if Ayuda.detalle != "": Text {
+        text: Ayuda.detalle;
+        color: Tema.texto3;
+        font-size: 12px;
+        overflow: elide;
+    }
+    Rectangle { height: 8px; }
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        zona := Flickable {
+            x: 0;
+            width: parent.width - 8px;
+            height: 100%;
+            interactive: false;
+            content-width: self.width;
+            content-height: max(self.height, root.total);
+            for o[i] in Ayuda.formatos: Boton {
+                x: mod(i, 4) * (root.ancho + 6px);
+                y: floor(i / 4) * 40px;
+                width: root.ancho;
+                height: 34px;
+                margen: 2px;
+                texto: o.nombre;
+                nombre: "Convertir a " + o.nombre;
+                pulsado => { Ayuda.convertir(o.valor); }
+            }
+        }
+        Barra {
+            x: parent.width - 4px;
+            height: parent.height;
+            desplazado: -zona.content-y;
+            total: root.total;
+        }
+    }
+    if Ayuda.hay-mas: HorizontalLayout {
+        padding-top: 9px;
+        alignment: center;
+        Boton {
+            texto: "Más formatos";
+            pulsado => { Ayuda.mas(); }
+        }
+    }
+}
+
+component Resultado inherits VerticalLayout {
+    spacing: 9px;
+    Cabecera {
+        texto: Ayuda.titulo;
+        volver => { Ayuda.cancelar(); }
+    }
+    if Ayuda.archivo: Rectangle {
+        vertical-stretch: 1;
+        border-radius: 11px;
+        background: Tema.capa;
+        VerticalLayout {
+            alignment: center;
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                alignment: center;
+                Icono {
+                    lado: 34px;
+                    source: @image-url("iconos/file-text.svg");
+                    colorize: Tema.acento;
+                }
+            }
+            Text {
+                text: Ayuda.texto;
+                color: Tema.texto;
+                font-size: 14.5px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Ayuda.detalle;
+                color: Tema.texto3;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if !Ayuda.archivo: CampoLargo {
+        vertical-stretch: 1;
+        pista: Ayuda.titulo;
+        solo-leer: true;
+        texto: Ayuda.texto;
+    }
+    if !Ayuda.archivo && Ayuda.detalle != "": Text {
+        text: Ayuda.detalle;
+        color: Tema.texto3;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Boton {
+            texto: "Pegar";
+            principal: true;
+            height: 32px;
+            pulsado => { Ayuda.aceptar(); }
+        }
+        Boton {
+            texto: "Copiar";
+            height: 32px;
+            pulsado => { Ayuda.copiar(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if Ayuda.archivo: Boton {
+            texto: "Abrir carpeta";
+            height: 32px;
+            pulsado => { Ayuda.abrir-carpeta(); }
+        }
+        if !Ayuda.archivo: Boton {
+            texto: "Guardar";
+            icono: @image-url("iconos/folder.svg");
+            height: 32px;
+            pulsado => { Ayuda.guardar(); }
+        }
+    }
+}
+
+export component PaginaAyuda inherits Rectangle {
+    // Que lo de detrás no reciba clics.
+    TouchArea { }
+    Rectangle {
+        x: 11px;
+        y: 11px;
+        width: parent.width - 22px;
+        height: parent.height - 22px;
+        if Ayuda.estado == 1: Centrado {
+            titulo: Ayuda.titulo;
+            detalle: Ayuda.detalle;
+            Progreso { avance: Ayuda.avance; }
+            HorizontalLayout {
+                alignment: center;
+                Boton {
+                    texto: "Cancelar";
+                    height: 34px;
+                    pulsado => { Ayuda.cancelar(); }
+                }
+            }
+        }
+        if Ayuda.estado == 2: Resultado { }
+        if Ayuda.estado == 3 || Ayuda.estado == 5: Centrado {
+            titulo: Ayuda.titulo;
+            detalle: Ayuda.detalle;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Boton {
+                    texto: Ayuda.estado == 3 ? "Ahora no" : "Volver";
+                    height: 34px;
+                    pulsado => { Ayuda.cancelar(); }
+                }
+                Boton {
+                    texto: Ayuda.estado == 3 ? "Descargar" : "Reintentar";
+                    principal: true;
+                    height: 34px;
+                    pulsado => { Ayuda.aceptar(); }
+                }
+            }
+        }
+        if Ayuda.estado == 4: Formatos { }
+    }
+}

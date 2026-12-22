@@ -3,7 +3,9 @@
 pub mod app;
 pub mod atajo;
 pub mod bandeja;
+pub mod conversor;
 pub mod estante;
+pub mod ia;
 pub mod iconos;
 pub mod muestra;
 pub mod pegar;

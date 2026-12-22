@@ -3,6 +3,7 @@
 use std::{path::PathBuf, process::ExitCode, ptr::null, thread};
 
 use anyhow::{Context, Result};
+use calco_app::{app::Lugares, sistema};
 use windows_sys::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0},
@@ -17,10 +18,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let hecho = match args.first().map(String::as_str) {
         Some("--muestra") => calco_app::muestra::correr(&args[1..]),
-        Some("--datos") => args.get(1).context("falta la carpeta").and_then(|c| correr(c.into())),
-        _ => std::env::var_os("APPDATA")
-            .context("Windows no dice dónde guardar los datos")
-            .and_then(|d| correr(PathBuf::from(d).join("Calco"))),
+        Some("--datos") => args.get(1).context("falta la carpeta").and_then(|c| {
+            // Todo dentro, para probar sin tocar nada del usuario.
+            let datos = PathBuf::from(c);
+            correr(Lugares { modelos: datos.join("modelos"), convertidos: datos.join("convertidos"), datos })
+        }),
+        _ => lugares().and_then(correr),
     };
     let Err(e) = hecho else { return ExitCode::SUCCESS };
     if args.first().is_some_and(|a| a == "--muestra") {
@@ -32,7 +35,18 @@ fn main() -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn correr(carpeta: PathBuf) -> Result<()> {
+fn lugares() -> Result<Lugares> {
+    let de = |v| std::env::var_os(v).map(PathBuf::from).context("Windows no dice dónde guardar los datos");
+    let locales = de("LOCALAPPDATA")?.join("Calco");
+    let descargas = sistema::descargas().map(|d| d.join("Calco"));
+    Ok(Lugares {
+        datos: de("APPDATA")?.join("Calco"),
+        modelos: locales.join("modelos"),
+        convertidos: descargas.unwrap_or_else(|| locales.join("convertidos")),
+    })
+}
+
+fn correr(lugares: Lugares) -> Result<()> {
     // Un solo Calco por sesión: si ya hay uno, se le pide que se abra.
     let aviso = unsafe { CreateEventW(null(), 0, 0, w!("Local\\Calco.abrir")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -48,5 +62,5 @@ fn correr(carpeta: PathBuf) -> Result<()> {
             calco_app::app::en_la_ventana(|app| app.abrir());
         }
     })?;
-    calco_app::app::correr(carpeta)
+    calco_app::app::correr(lugares)
 }
