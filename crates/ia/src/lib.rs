@@ -6,6 +6,7 @@ mod imagen;
 mod sonido;
 mod texto;
 mod traducir;
+mod traer;
 mod transcribir;
 mod voz;
 
@@ -91,6 +92,9 @@ impl Taller {
             Peticion::Reproducir { ruta, desde } => {
                 sonido::reproducir(&ruta, desde, 1.0, avance)?;
                 None
+            }
+            Peticion::Traer { url, carpeta } => {
+                Some(traer::traer(&url, &carpeta, traer::TOPE, avance)?.to_string_lossy().into_owned())
             }
             Peticion::Bajar { .. } => None,
         })

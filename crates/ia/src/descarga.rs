@@ -44,14 +44,7 @@ fn traer(a: &Archivo, carpeta: &Path, usuario: Option<&Path>, sumar: &mut dyn Fn
             return Ok(());
         }
     }
-    let agente: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(Duration::from_secs(3600)))
-        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
-        .build()
-        .into();
-    let cuerpo = agente.get(a.url).header("User-Agent", "Calco").call().context("¿hay conexión a internet?")?;
+    let cuerpo = agente().get(a.url).header("User-Agent", "Calco").call().context("¿hay conexión a internet?")?;
     let cuerpo = cuerpo.into_body().into_reader();
     if let Some((dentro, bytes, huella)) = a.en_zip {
         let zip = carpeta.join(format!("{}.zip.parte", a.nombre));
@@ -67,8 +60,18 @@ fn traer(a: &Archivo, carpeta: &Path, usuario: Option<&Path>, sumar: &mut dyn Fn
     Ok(())
 }
 
+pub(crate) fn agente() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(Duration::from_secs(3600)))
+        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
+        .build()
+        .into()
+}
+
 /// Borra lo que quedó a medias.
-struct Limpiar(PathBuf);
+pub(crate) struct Limpiar(pub PathBuf);
 
 impl Drop for Limpiar {
     fn drop(&mut self) {

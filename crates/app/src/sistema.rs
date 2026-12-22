@@ -12,19 +12,20 @@ use std::{
 use anyhow::{Result, ensure};
 use calco_nucleo::Tamano;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT},
+    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, POINT, RECT},
     Graphics::Gdi::*,
     System::{
-        Com::CoTaskMemFree, JobObjects::*, RemoteDesktop::*, SystemInformation::GetLocalTime,
+        Com::CoTaskMemFree, JobObjects::*, Registry::*, RemoteDesktop::*, SystemInformation::GetLocalTime,
         Threading::CREATE_NO_WINDOW,
     },
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices},
-        Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
+        Shell::{FOLDERID_Desktop, FOLDERID_Downloads, SHGetKnownFolderPath},
         WindowsAndMessaging::{GetCursorPos, GetWindowRect},
     },
 };
+use windows_sys::core::{GUID, PCWSTR, w};
 
 use crate::ventana::lados;
 
@@ -198,11 +199,51 @@ pub fn programa(ruta: &Path) -> Command {
     c
 }
 
+const ARRANQUE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+/// Donde el Administrador de tareas apunta lo que el usuario deshabilita.
+const PERMITIDOS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+
+/// Que este Calco se abra, o no, al iniciar Windows. Solo para este usuario: no pide permisos.
+/// `a_mano`: lo acaba de elegir, así que también vale más que lo dicho al Administrador de tareas.
+pub fn arrancar_con_windows(si: bool, a_mano: bool) -> Result<()> {
+    let nombre = w!("Calco");
+    let yo = std::env::current_exe()?;
+    poner_arranque(nombre, si.then_some(&yo))?;
+    if si && a_mano {
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, PERMITIDOS, nombre) };
+    }
+    Ok(())
+}
+
+fn poner_arranque(nombre: PCWSTR, programa: Option<&Path>) -> Result<()> {
+    let r = match programa {
+        Some(p) => {
+            let orden: Vec<u16> = format!("\"{}\"", p.display()).encode_utf16().chain([0]).collect();
+            let bytes = size_of_val(&orden[..]) as u32;
+            unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, ARRANQUE, nombre, REG_SZ, orden.as_ptr().cast(), bytes) }
+        }
+        None => match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, ARRANQUE, nombre) } {
+            ERROR_FILE_NOT_FOUND => 0,
+            r => r,
+        },
+    };
+    ensure!(r == 0, "Windows no dejó cambiar lo que se abre al iniciar (error {r})");
+    Ok(())
+}
+
 /// La carpeta de descargas del usuario, aunque la haya movido.
 pub fn descargas() -> Option<PathBuf> {
+    conocida(&FOLDERID_Downloads)
+}
+
+pub fn escritorio() -> Option<PathBuf> {
+    conocida(&FOLDERID_Desktop)
+}
+
+fn conocida(cual: &GUID) -> Option<PathBuf> {
     let mut p = null_mut();
     unsafe {
-        let r = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut p);
+        let r = SHGetKnownFolderPath(cual, 0, null_mut(), &mut p);
         let largo = if r == 0 { (0..).take_while(|&i| *p.add(i) != 0).count() } else { 0 };
         let ruta = (r == 0).then(|| OsString::from_wide(std::slice::from_raw_parts(p, largo)).into());
         CoTaskMemFree(p.cast());
@@ -223,6 +264,14 @@ pub fn fecha() -> String {
 mod tests {
     use super::*;
     use calco_nucleo::Tamano;
+
+    fn arranque(nombre: PCWSTR) -> Option<String> {
+        let (mut b, mut n) = ([0u16; 300], 600u32);
+        let r = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, ARRANQUE, nombre, RRF_RT_REG_SZ, null_mut(), b.as_mut_ptr().cast(), &mut n)
+        };
+        (r == 0).then(|| String::from_utf16_lossy(&b[..n as usize / 2 - 1]))
+    }
 
     const AREA: Area = Area { izq: 0, arr: 0, der: 1920, aba: 1040 };
     const M: (i32, i32) = (364, 500);
@@ -269,6 +318,19 @@ mod tests {
     fn la_escala_cambia_la_medida() {
         assert_eq!(en_pixeles(Tamano::M, 1.0), (364, 500));
         assert_eq!(en_pixeles(Tamano::M, 1.5), (546, 750));
+    }
+
+    /// Con otro nombre, para no tocar el arranque de verdad.
+    #[test]
+    fn se_apunta_y_se_quita_del_arranque() {
+        let n = w!("Calco (prueba)");
+        let r = Path::new(r"C:\Año ñ\calco.exe");
+        poner_arranque(n, Some(r)).unwrap();
+        poner_arranque(n, Some(r)).unwrap();
+        assert_eq!(arranque(n).as_deref(), Some(r#""C:\Año ñ\calco.exe""#));
+        poner_arranque(n, None).unwrap();
+        poner_arranque(n, None).unwrap();
+        assert_eq!(arranque(n), None);
     }
 
     #[test]

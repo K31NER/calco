@@ -252,3 +252,31 @@ fn los_resultados_duran_lo_que_su_elemento() {
     let id = h.lista("", 1).unwrap()[0].id;
     assert_eq!(h.resultado(id, "traducir").unwrap().as_deref(), Some("Other"));
 }
+
+#[test]
+fn un_archivo_de_imagen_tiene_miniatura_y_sigue_siendo_archivo() {
+    let (d, mut h) = nuevo();
+    let foto = d.path().join("Foto ñ.JPG");
+    image::RgbImage::new(300, 150).save_with_format(&foto, image::ImageFormat::Jpeg).unwrap();
+    let rota = d.path().join("rota.png");
+    std::fs::write(&rota, "nada").unwrap();
+    let a = h.agregar(Nuevo::Archivos(vec![foto.clone()]), 1).unwrap().unwrap();
+    let b = h.agregar(Nuevo::Archivos(vec![rota.clone()]), 2).unwrap().unwrap();
+    let c = h.agregar(Nuevo::Archivos(vec![foto.clone(), rota]), 3).unwrap().unwrap();
+    let de = |h: &Historial, id| h.elemento(id).unwrap().unwrap();
+    let e = de(&h, a);
+    assert_eq!((e.tipo, e.texto.as_str(), e.medidas), (Tipo::Archivo, "Foto ñ.JPG", Some((300, 150))));
+    assert_eq!((&e.rutas[..], e.imagen), (&[foto.clone()][..], None), "se pega como archivo");
+    let mini = e.miniatura.unwrap();
+    assert_eq!(image::open(&mini).unwrap().width(), 148);
+    assert!(de(&h, b).miniatura.is_none() && de(&h, c).miniatura.is_none());
+
+    // Si cambió desde la otra vez, la miniatura también.
+    image::RgbImage::new(100, 100).save_with_format(&foto, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!(h.agregar(Nuevo::Archivos(vec![foto.clone()]), 4).unwrap(), Some(a));
+    assert_eq!(de(&h, a).medidas, Some((100, 100)));
+    assert_eq!(image::open(&mini).unwrap().width(), 100);
+
+    h.borrar(a).unwrap();
+    assert!(!mini.exists() && foto.exists(), "el original no se toca");
+}

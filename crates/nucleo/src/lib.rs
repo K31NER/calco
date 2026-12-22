@@ -6,10 +6,12 @@ mod guardados;
 mod historial;
 pub mod ia;
 mod limpieza;
+mod medio;
 mod tipo;
 
-pub use ajustes::{Ajustes, Atajo, Diseno, Limpieza, Reposo, Tamano, Tema};
+pub use ajustes::{Ajustes, Atajo, Diseno, Limpieza, Reposo, Salida, Tamano, Tema};
 pub use guardados::{Carpeta, Guardados, Texto};
-pub use historial::{Apertura, Elemento, Historial, miniatura};
+pub use historial::{Apertura, Elemento, Historial, Miniatura, miniatura};
 pub use limpieza::{limpiar, limpiar_ahora};
+pub use medio::{Medio, abrir_imagen, en_la_web, es_imagen, reconocer};
 pub use tipo::{MAX_IMAGEN, MAX_TEXTO, Nuevo, Tipo, cabe, clasificar};

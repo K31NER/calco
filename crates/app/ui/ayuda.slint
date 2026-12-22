@@ -1,5 +1,6 @@
 import { Tema } from "tema.slint";
-import { Barra, Boton, BotonIcono, Icono, Opcion } from "piezas.slint";
+import { Barra, Boton, BotonIcono, Icono, Opcion, Segmentos } from "piezas.slint";
+import { Opciones } from "ajustes.slint";
 import { Cabecera, CampoLargo } from "guardados.slint";
 
 // Lo que se está haciendo con algo copiado: sacar texto, traducir, convertir…
@@ -15,6 +16,8 @@ export global Ayuda {
     in-out property <bool> archivo;
     in-out property <[Opcion]> formatos;
     in-out property <bool> hay-mas;
+    // Lo que se convierte es una imagen: se le puede quitar el fondo.
+    in-out property <bool> con-fondo;
     // Descargar, pegar o reintentar, según el estado.
     callback aceptar();
     callback cancelar();
@@ -114,13 +117,55 @@ component Formatos inherits VerticalLayout {
             total: root.total;
         }
     }
-    if Ayuda.hay-mas: HorizontalLayout {
+    if Ayuda.hay-mas || Ayuda.con-fondo: HorizontalLayout {
         padding-top: 9px;
+        spacing: 6px;
         alignment: center;
-        Boton {
+        if Ayuda.con-fondo: Boton {
+            texto: "Quitar fondo";
+            nombre: "Quitar el fondo liso de la imagen";
+            pulsado => { Ayuda.convertir("sin fondo"); }
+        }
+        if Ayuda.hay-mas: Boton {
             texto: "Más formatos";
             pulsado => { Ayuda.mas(); }
         }
+    }
+    Rectangle { height: 9px; }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Guardar en";
+            color: Tema.texto2;
+            font-size: 12.5px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0;
+            overflow: elide;
+        }
+        Segmentos {
+            opciones: [
+                { valor: "calco", nombre: "Calco" },
+                { valor: "escritorio", nombre: "Escritorio" },
+                { valor: "otra", nombre: "Otra…" },
+            ];
+            valor: Opciones.salida;
+            elegir(v) => {
+                if (v == "otra") {
+                    Opciones.elegir-carpeta();
+                } else {
+                    Opciones.cambiar("salida", v);
+                }
+            }
+        }
+    }
+    Rectangle { height: 5px; }
+    Text {
+        text: Opciones.salida-donde;
+        color: Tema.texto3;
+        font-size: 11.5px;
+        horizontal-alignment: right;
+        overflow: elide;
     }
 }
 

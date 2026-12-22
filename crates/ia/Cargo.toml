@@ -2,6 +2,7 @@
 name = "calco-ia"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 name = "calco_ia"
@@ -10,7 +11,7 @@ name = "calco_ia"
 anyhow = "1"
 calco-nucleo = { path = "../nucleo" }
 half = "2"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 lewton = "0.10"
 libloading = "0.8"
 ocria = { path = "../ocria" }

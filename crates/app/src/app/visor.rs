@@ -41,7 +41,10 @@ impl Drop for Visor {
 impl Visor {
     /// Abre la imagen centrada en el monitor donde está `cerca`.
     pub(super) fn abrir(ruta: &Path, oscuro: bool, cerca: HWND) -> Result<Rc<Visor>> {
-        let original = image::open(ruta).context("No se pudo abrir la imagen")?;
+        let original = std::fs::read(ruta)
+            .map_err(Into::into)
+            .and_then(|b| calco_nucleo::abrir_imagen(&b))
+            .context("No se pudo abrir la imagen")?;
         let ui = ui::Visor::new()?;
         ui.set_oscuro(oscuro);
         let v = Rc::new(Visor { ui, original, agarre: Cell::default(), antes: Cell::default() });

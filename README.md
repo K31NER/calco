@@ -10,7 +10,7 @@ Reemplazo del portapapeles de **Win + V** para Windows 11: una ventana pequeña 
 guardados en carpetas y nada más. Sin emojis, GIF ni símbolos. Según lo que copies puede sacar el texto de una
 imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo en tu equipo**.
 
-> **En desarrollo.** Ya funciona todo lo de abajo. Faltan el instalador y el inicio con Windows.
+> **En desarrollo.** Ya funciona todo lo de abajo. Falta el instalador.
 
 ![Calco: lo copiado, los guardados, una traducción y el conversor](assets/captura.png)
 
@@ -22,13 +22,18 @@ imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo,
   que se olvidan. No caducan nunca.
 - **Ver y oír**: al pulsar la miniatura, la imagen se abre en una ventana que se puede mover, y desde ahí a pantalla
   completa. Los audios suenan en la misma lista, y se puede saltar a cualquier punto.
+- **De la web**: «Copiar imagen» funciona tal cual. Si copias la dirección de una imagen o de un audio, un botón lo trae
+  a la carpeta Calco de Descargas. Calco no se conecta a nada hasta que lo pulsas.
 - **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
   Corre en un proceso aparte que arranca al usarla y se cierra a los 2, 5 o 15 minutos, con lo que devuelve toda la memoria.
 - **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
-  se instala aparte. Lo convertido queda copiado y en `Descargas\Calco`.
+  se instala aparte. Lo convertido queda copiado y se guarda en Calco (la lista y `Descargas\Calco`), en el Escritorio o en
+  la carpeta que elijas. A las imágenes también les quita el fondo si es liso, como en logos y capturas; con fotos no va
+  bien.
 - **Limpieza automática**: al apagar el equipo, cada día o cada varios días, hasta una semana. Lo fijado no se borra.
+- **Arranca con Windows**, solo para tu usuario y sin permisos de administrador. Se puede quitar en Ajustes.
 - **Dos diseños**, Lista y Foco, en tema claro u oscuro y tres tamaños.
-- **Win + V** o Ctrl + Alt + V, sin permisos de administrador ni cambios en Windows: al cerrar Calco, Win + V vuelve a
+- **Win + V** o Ctrl + Alt + V, sin tocar la configuración de Windows: al cerrar Calco, Win + V vuelve a
   ser el de Windows.
 - **Privado**: no registra lo que las aplicaciones marcan como confidencial, como hacen los gestores de contraseñas.
   Lo demás se guarda sin cifrar en `%APPDATA%\Calco`.
@@ -84,7 +89,13 @@ Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del
 | Enter o F11, con una imagen abierta | Pantalla completa |
 | Esc | Cerrar |
 
-## Probarlo
+## Instalar
+
+Descarga `Calco-0.1.0-windows-x64.zip` de [Releases](https://github.com/K31NER/calco/releases), descomprímelo en una
+carpeta fija y abre `calco.exe`. Los dos `.exe` tienen que seguir juntos. No está firmado, así que Windows puede avisar
+la primera vez.
+
+## Compilarlo
 
 ```powershell
 cargo build --release --workspace
@@ -111,3 +122,10 @@ registro o se sale. `calco --muestra` abre la ventana con datos de ejemplo.
 - Built with versorMT-EU10 by Software Mansion S.A. ([ai.swmansion.com](https://ai.swmansion.com)).
 
 Pruebas: `cargo test --workspace`.
+
+## Licencia
+
+Calco es de código abierto con licencia [MIT](LICENSE). Lo que usa conserva la suya: `crates/ocria` es Apache 2.0, y los
+modelos, que se descargan aparte, tienen sus propias condiciones.
+
+<a href="https://slint.dev"><img alt="#MadeWithSlint" src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" height="60"></a>

@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::medio::AUDIOS;
+
 /// Tope de un texto (con su HTML, si lo trae).
 pub const MAX_TEXTO: usize = 5 * 1024 * 1024;
 /// Tope de una imagen ya comprimida en PNG.
@@ -153,8 +155,6 @@ const AMBIGUOS: &[(&str, &[&str])] = &[
     ("make", &["all", "build", "clean", "install", "test", "run"]),
 ];
 
-const AUDIO: &[&str] = &["mp3", "wav", "m4a", "ogg", "opus", "flac", "aac", "wma"];
-
 pub fn clasificar(n: &Nuevo) -> Tipo {
     match n {
         Nuevo::Texto(t) => del_texto(t),
@@ -164,7 +164,7 @@ pub fn clasificar(n: &Nuevo) -> Tipo {
         },
         Nuevo::Imagen { .. } => Tipo::Imagen,
         Nuevo::Archivos(r) => match r.as_slice() {
-            [uno] if uno.extension().is_some_and(|e| AUDIO.iter().any(|a| e.eq_ignore_ascii_case(a))) => Tipo::Audio,
+            [uno] if uno.extension().is_some_and(|e| AUDIOS.iter().any(|a| e.eq_ignore_ascii_case(a))) => Tipo::Audio,
             _ => Tipo::Archivo,
         },
     }

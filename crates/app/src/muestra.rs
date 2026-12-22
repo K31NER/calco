@@ -132,6 +132,7 @@ fn ayuda(ui: &Principal, hay: &impl Fn(&str) -> bool) {
             a.set_archivo(que == "archivo");
             a.set_avance(0.4);
             a.set_hay_mas(true);
+            a.set_con_fondo(hay("fondo"));
             a.set_formatos(ventana::opciones(
                 ["mp3", "wav", "ogg", "flac", "opus"].map(|f| (f.into(), f.to_uppercase())).into_iter(),
             ));

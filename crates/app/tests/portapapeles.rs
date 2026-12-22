@@ -115,6 +115,32 @@ fn html_trae_su_texto() {
     assert_eq!(leer().unwrap(), Some(Nuevo::Html { html: html.into(), texto: "Año ñ".into() }));
 }
 
+/// Así copian los navegadores.
+#[test]
+#[serial]
+fn una_imagen_de_la_web() {
+    aislar();
+    let html = |t: &str| {
+        let cabecera =
+            "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000122\r\nEndFragment:";
+        let c = format!("{cabecera}{:010}\r\n", 122 + t.len());
+        format!("{c:<122}{t}").into_bytes()
+    };
+    let img = html(r#"<img class="x" alt='a>b' src="https://a.com/f.png?a=1&amp;b=2"/>"#);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    // «Copiar imagen»: llega la imagen.
+    poner(&[(formato("HTML Format"), &img), (formato("PNG"), png.get_ref())]);
+    assert!(matches!(leer().unwrap(), Some(Nuevo::Imagen { ancho: 3, alto: 2, .. })));
+    // Seleccionada en la página y copiada: solo llega su dirección.
+    poner(&[(formato("HTML Format"), &img)]);
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto("https://a.com/f.png?a=1&b=2".into())));
+    for otro in [r#"<img src="data:image/png;base64,AAAA">"#, "<p></p>", "<img>"] {
+        poner(&[(formato("HTML Format"), &html(otro))]);
+        assert_eq!(leer().unwrap(), None, "{otro}");
+    }
+}
+
 #[test]
 #[serial]
 fn ida_y_vuelta_de_archivos() {

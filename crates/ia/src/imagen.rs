@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, ensure};
 use ocria::{OcrResult, OcriaEngine};
 
-pub fn leer(m: &OcriaEngine, png: &[u8]) -> Result<String> {
-    let i = image::load_from_memory_with_format(png, image::ImageFormat::Png).context("no se pudo leer la imagen")?;
+pub fn leer(m: &OcriaEngine, datos: &[u8]) -> Result<String> {
+    let i = calco_nucleo::abrir_imagen(datos).context("no se pudo leer la imagen")?;
     // Lo transparente se lee sobre blanco, que es como se suele ver.
     let mut i = i.into_rgba8();
     for p in i.pixels_mut() {

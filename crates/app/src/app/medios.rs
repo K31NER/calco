@@ -47,7 +47,10 @@ impl App {
     fn ver(&self, id: i64) {
         let hecho = (|| {
             let e = self.historial.borrow().elemento(id)?.context("ese elemento ya no está")?;
-            let ruta = e.imagen.context("ese elemento no es una imagen")?;
+            let ruta = e
+                .imagen
+                .or_else(|| e.miniatura.and(e.rutas.into_iter().next()))
+                .context("ese elemento no es una imagen")?;
             let cerca = ventana::hwnd(self.ui.window()).context("Calco no está abierto")?;
             Visor::abrir(&ruta, self.ui.global::<crate::ui::Tema>().get_oscuro(), cerca)
         })();

@@ -5,6 +5,7 @@ exclude = ["pruebas"]
 
 [workspace.package]
 version = "0.1.0"
+license = "MIT"
 edition = "2024"
 
 [profile.release]

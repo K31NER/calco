@@ -1,6 +1,6 @@
 //! Lo que se elige en Ajustes, guardado en `ajustes.json`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,16 @@ impl Reposo {
     }
 }
 
+/// Dónde queda lo que se convierte.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Salida {
+    /// En la carpeta Calco de Descargas, y en la lista de lo copiado.
+    #[default]
+    Calco,
+    Escritorio,
+    Carpeta(PathBuf),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ajustes {
@@ -82,6 +92,9 @@ pub struct Ajustes {
     pub transcriptor: Transcriptor,
     pub voz: Voz,
     pub reposo: Reposo,
+    pub salida: Salida,
+    /// Abrir Calco al iniciar Windows. `None` si no se ha tocado: sí.
+    pub arranque: Option<bool>,
     /// Inicio de sesión de Windows en el que se limpió por última vez; 0 si no se sabe.
     pub sesion: i64,
 }
@@ -146,6 +159,8 @@ mod tests {
             transcriptor: Transcriptor::Cohere,
             voz: Voz::Supertonic,
             reposo: Reposo::Quince,
+            salida: Salida::Carpeta("C:/Año ñ".into()),
+            arranque: Some(false),
             sesion: 7,
         };
         a.guardar(d.path()).unwrap();

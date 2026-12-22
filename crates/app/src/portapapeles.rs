@@ -159,6 +159,7 @@ fn leer_con(intentos: u32) -> Result<Option<Nuevo>> {
     if texto.is_none() && a.tamano(TEXTO) > TOPE_TEXTO {
         return Ok(None);
     }
+    let html = a.datos(formato(w!("HTML Format")), MAX_TEXTO).and_then(|b| fragmento(&b));
     // Excel o Word ponen además una imagen de lo copiado: si hay texto, manda el texto.
     let Some(texto) = texto else {
         let png = a.datos(formato(w!("PNG")), MAX_IMAGEN);
@@ -168,10 +169,9 @@ fn leer_con(intentos: u32) -> Result<Option<Nuevo>> {
         return match (png, dib) {
             (Some(png), _) => de_png(png).map(Some),
             (_, Some(dib)) => de_dib(&dib).map(Some),
-            _ => Ok(None),
+            _ => Ok(html.and_then(|h| imagen_del_html(&h)).map(Nuevo::Texto)),
         };
     };
-    let html = a.datos(formato(w!("HTML Format")), MAX_TEXTO).and_then(|b| fragmento(&b));
     Ok(Some(match html {
         Some(html) => Nuevo::Html { html, texto },
         None => Nuevo::Texto(texto),
@@ -215,6 +215,17 @@ fn fragmento(b: &[u8]) -> Option<String> {
     };
     let trozo = b.get(posicion("StartFragment:")?..posicion("EndFragment:")?)?;
     Some(String::from_utf8_lossy(trozo).trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// La dirección de la primera imagen, si está en la web.
+fn imagen_del_html(html: &str) -> Option<String> {
+    // En ASCII, las posiciones no cambian al pasar a minúsculas.
+    let desde = html.to_ascii_lowercase().find("<img")?;
+    let resto = &html[desde..];
+    let i = resto.to_ascii_lowercase().find(" src=")? + 5;
+    let comilla = resto[i..].chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let url = resto[i + 1..].split(comilla).next()?.replace("&amp;", "&");
+    (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
 }
 
 /// «HTML Format» con sus posiciones, en bytes.

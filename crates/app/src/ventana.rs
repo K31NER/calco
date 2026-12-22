@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Result;
 use calco_nucleo::{
-    Ajustes, Atajo, Diseno, Elemento, Limpieza, Reposo, Tamano, Tema, Tipo,
+    Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
     ia::{Transcriptor, Voz},
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -83,7 +83,13 @@ pub fn acciones(e: &Elemento, convertibles: &HashSet<String>) -> Vec<(&'static s
     };
     let (mut v, convierte) = match e.tipo {
         Tipo::Texto => (vec![("traducir", "Traducir"), ("escuchar", "Escuchar")], false),
-        Tipo::Comando | Tipo::Enlace => (vec![], false),
+        Tipo::Enlace => match en_la_web(&e.texto) {
+            Some(Medio::Imagen) => (vec![("traer", "Traer imagen")], false),
+            Some(Medio::Audio) => (vec![("traer", "Traer audio")], false),
+            None => (vec![], false),
+        },
+        Tipo::Archivo if e.miniatura.is_some() => (vec![("texto", "Sacar texto")], suelto),
+        Tipo::Comando => (vec![], false),
         Tipo::Html => (vec![("traducir", "Traducir")], !convertibles.is_empty()),
         Tipo::Imagen => (vec![("texto", "Sacar texto")], !convertibles.is_empty()),
         Tipo::Audio if e.rutas.len() == 1 => (vec![("transcribir", "Transcribir")], suelto),
@@ -100,7 +106,7 @@ fn esta(r: &Path) -> bool {
     de_red(r) || r.exists()
 }
 
-fn de_red(r: &Path) -> bool {
+pub(crate) fn de_red(r: &Path) -> bool {
     match r.components().next() {
         Some(Component::Prefix(p)) => match p.kind() {
             Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
@@ -192,6 +198,11 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("reposo", "2") => a.reposo = Reposo::Dos,
         ("reposo", "5") => a.reposo = Reposo::Cinco,
         ("reposo", "15") => a.reposo = Reposo::Quince,
+        ("salida", "calco") => a.salida = Salida::Calco,
+        ("salida", "escritorio") => a.salida = Salida::Escritorio,
+        ("salida", carpeta) if Path::new(carpeta).is_absolute() => a.salida = Salida::Carpeta(carpeta.into()),
+        ("arranque", "si") if a.arranque.is_none() => {}
+        ("arranque", "si" | "no") => a.arranque = Some(valor == "si"),
         ("atajo", "winv") => a.atajo = Some(Atajo::WinV),
         ("atajo", "ctrlaltv") => a.atajo = Some(Atajo::CtrlAltV),
         _ => return false,
@@ -273,7 +284,7 @@ impl Vista {
         let (filas, a) = (self.filas.borrow(), self.ajustes.borrow());
         let de = |(f, (y, alto)): (&Fila, (f32, f32))| ui::Fila {
             id: f.id as i32,
-            icono: f.tipo as i32,
+            icono: if f.miniatura.is_some() { Tipo::Imagen } else { f.tipo } as i32,
             texto: (&f.texto).into(),
             muestra: (&f.muestra).into(),
             detalle: (&f.detalle).into(),
@@ -323,6 +334,14 @@ impl Vista {
         });
         o.set_transcriptor(if a.transcriptor == Transcriptor::Cohere { "cohere" } else { "whistle" }.into());
         o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
+        o.set_arranque(if a.arranque.unwrap_or(true) { "si" } else { "no" }.into());
+        let (salida, donde) = match &a.salida {
+            Salida::Calco => ("calco", "En tu lista de Calco y en Descargas, carpeta Calco".into()),
+            Salida::Escritorio => ("escritorio", "En el Escritorio".into()),
+            Salida::Carpeta(c) => ("otra", c.display().to_string()),
+        };
+        o.set_salida(salida.into());
+        o.set_salida_donde(donde.into());
         o.set_reposo(a.reposo.minutos().to_string().into());
         let (ancho, alto) = lados(a.tamano);
         ui.set_ancho(ancho);
@@ -501,6 +520,12 @@ mod tests {
         assert_eq!(a.limpieza, Limpieza::CadaDias(7));
         assert!(cambiar(&mut a, "limpieza", "apagar") && cambiar(&mut a, "atajo", "ctrlaltv"));
         assert_eq!((a.limpieza, a.atajo), (Limpieza::AlApagar, Some(Atajo::CtrlAltV)));
+        assert!(!cambiar(&mut a, "salida", "calco") && cambiar(&mut a, "salida", "escritorio"));
+        assert_eq!(a.salida, Salida::Escritorio);
+        assert!(!cambiar(&mut a, "salida", "otra") && cambiar(&mut a, "salida", "C:\\Año ñ"));
+        assert_eq!(a.salida, Salida::Carpeta("C:\\Año ñ".into()));
+        assert!(!cambiar(&mut a, "arranque", "si"), "ya arrancaba con Windows");
+        assert!(cambiar(&mut a, "arranque", "no") && a.arranque == Some(false));
         let antes = a.clone();
         assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
         assert_eq!(a, antes);
@@ -522,6 +547,18 @@ mod tests {
         assert_eq!(de(Tipo::Audio, &["C:/a.opus"], con), "transcribir");
         assert_eq!(de(Tipo::Audio, &["C:/a.m4a", "C:/b.m4a"], con), "");
         assert_eq!(de(Tipo::Archivo, &["C:/a.docx"], con), "convertir");
+        let foto = Elemento {
+            rutas: vec!["C:/a.png".into()],
+            miniatura: Some("m".into()),
+            medidas: Some((9, 8)),
+            ..elemento(Tipo::Archivo, "a.png")
+        };
+        assert_eq!(acciones(&foto, &HashSet::new()), [("texto", "Sacar texto")]);
+        assert_eq!((fila(&foto, 0).texto, fila(&foto, 0).detalle), ("a.png".into(), "9 × 8, Ahora".into()));
+        let enlace = |u: &str| acciones(&elemento(Tipo::Enlace, u), &HashSet::new());
+        assert_eq!(enlace("https://a.com/a.jpg"), [("traer", "Traer imagen")]);
+        assert_eq!(enlace("https://a.com/a.mp3"), [("traer", "Traer audio")]);
+        assert_eq!(enlace("https://a.com/a"), []);
         assert_eq!(de(Tipo::Archivo, &["C:/a.exe"], con) + &de(Tipo::Archivo, &["C:/carpeta"], con), "");
         // Sin Filee no se ofrece convertir.
         assert_eq!(de(Tipo::Imagen, &[], &[]), "texto");

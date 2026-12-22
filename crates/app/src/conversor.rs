@@ -24,6 +24,9 @@ pub fn buscar() -> Option<PathBuf> {
     todas.map(|c| c.join("filee-cli.exe")).find(|r| r.is_file())
 }
 
+/// Se pide como un formato más, pero lo que hace es quitar el fondo de una imagen.
+pub const SIN_FONDO: &str = "sin fondo";
+
 /// Los formatos que se ofrecen primero.
 pub fn principales(t: Tipo) -> &'static [&'static str] {
     match t {
@@ -134,7 +137,8 @@ fn convertir(
         let hijo = programa(filee)
             .arg("convert")
             .arg(&origen)
-            .args(["--to", a, "--json", "-o"])
+            .args(if a == SIN_FONDO { ["--preset", "remove-background"] } else { ["--to", a] })
+            .args(["--json", "-o"])
             .arg(salida)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -231,6 +235,9 @@ mod tests {
         assert_eq!(fs::read(&hechos[0]).unwrap(), b"hola");
         assert_eq!(hechos.len(), 1);
 
+        let (_c, r) = pedir(filee.clone(), datos(), SIN_FONDO, &salida);
+        assert!(r.recv_timeout(espera).unwrap().unwrap()[0].ends_with("hecho.remove-background"));
+
         for (a, motivo) in [("falla", "imagen rota"), ("raro", "formato desconocido")] {
             let (_c, r) = pedir(filee.clone(), datos(), a, &salida);
             let e = format!("{:#}", r.recv_timeout(espera).unwrap().unwrap_err());
@@ -255,9 +262,18 @@ mod tests {
         assert!(destinos(&filee, "PNG").unwrap().contains(&"webp".to_owned()));
         let d = TempDir::new().unwrap();
         let html = Entrada::Datos("Copiado.html".into(), pagina("<h1>Título</h1><p>Mañana <b>sí</b></p>"));
-        let (_c, r) = pedir(filee, html, "md", &d.path().join("Año ñ"));
+        let (_c, r) = pedir(filee.clone(), html, "md", &d.path().join("Año ñ"));
         let hechos = r.recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
         let md = fs::read_to_string(&hechos[0]).unwrap();
         assert!(md.contains("# Título") && md.contains("**sí**"), "{md}");
+
+        // Un cuadro rojo sobre blanco.
+        let foto = d.path().join("cuadro.png");
+        let color = |x, y| if (30..70).contains(&x) && (30..70).contains(&y) { [200, 0, 0] } else { [255; 3] };
+        image::RgbImage::from_fn(100, 100, |x, y| image::Rgb(color(x, y))).save(&foto).unwrap();
+        let (_c, r) = pedir(filee, Entrada::Archivo(foto), SIN_FONDO, d.path());
+        let hechos = r.recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
+        let i = image::open(&hechos[0]).unwrap().into_rgba8();
+        assert_eq!((i.get_pixel(5, 5).0[3], i.get_pixel(50, 50).0[3]), (0, 255));
     }
 }

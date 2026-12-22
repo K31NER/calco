@@ -12,12 +12,13 @@ use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
     rc::Rc,
+    thread,
     time::Duration,
 };
 
 use anyhow::{Context, Result};
 use calco_nucleo::{
-    Ajustes, Apertura, Atajo, Elemento, Guardados, Historial, Nuevo, limpiar, limpiar_ahora, miniatura,
+    Ajustes, Apertura, Atajo, Elemento, Guardados, Historial, Miniatura, Nuevo, limpiar, limpiar_ahora, miniatura,
 };
 use slint::{
     ComponentHandle, Timer, TimerMode,
@@ -59,10 +60,32 @@ pub fn en_la_ventana(f: impl FnOnce(&Rc<App>) + Send + 'static) {
     });
 }
 
+/// Lleva al historial algo nuevo. La miniatura se hace en otro hilo, para no parar la ventana.
+fn recibir(n: Result<Nuevo>, elegir: bool) {
+    let hacer = move || {
+        let listo = n.and_then(|n| {
+            // Un servidor apagado haría esperar mucho.
+            let lejos = matches!(&n, Nuevo::Archivos(r) if r.iter().any(|r| ventana::de_red(r)));
+            Ok((if lejos { None } else { miniatura(&n)? }, n))
+        });
+        en_la_ventana(move |app| match listo {
+            Ok((mini, n)) => app.agregar(n, mini, elegir),
+            Err(e) => app.contar(format!("No se guardó lo último que copiaste: {e:#}")),
+        });
+    };
+    if elegir {
+        thread::spawn(hacer);
+    } else {
+        // Lo copiado ya llega desde el hilo que escucha.
+        hacer();
+    }
+}
+
 pub struct App {
     ui: Principal,
     vista: Vista,
     carpeta: PathBuf,
+    con_windows: bool,
     historial: RefCell<Historial>,
     ajustes: RefCell<Ajustes>,
     guardados: RefCell<Guardados>,
@@ -87,11 +110,13 @@ pub struct Lugares {
     pub modelos: PathBuf,
     /// Lo que se convierte.
     pub convertidos: PathBuf,
+    /// Falso al probar: no se toca lo que arranca con Windows.
+    pub con_windows: bool,
 }
 
 /// Arranca Calco y no vuelve hasta que se cierra.
 pub fn correr(lugares: Lugares) -> Result<()> {
-    let carpeta = lugares.datos;
+    let (carpeta, con_windows) = (lugares.datos, lugares.con_windows);
     let (historial, apertura) = Historial::abrir(&carpeta)?;
     let (ajustes, apertura_ajustes) = Ajustes::leer(&carpeta)?;
     let (guardados, apertura_guardados) = Guardados::abrir(&carpeta)?;
@@ -106,6 +131,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
         ui,
         vista,
         carpeta,
+        con_windows,
         historial: RefCell::new(historial),
         ajustes: RefCell::new(ajustes),
         guardados: RefCell::new(guardados),
@@ -144,6 +170,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     let a = app.clone();
     cada_hora.start(TimerMode::Repeated, HORA, move || a.limpiar());
     app.registrar(true);
+    app.poner_arranque(false);
     let _icono = bandeja::poner(|orden| en_la_ventana(move |app| app.ordenar(orden)))?;
     let elegido = app.ajustes.borrow().atajo;
     match elegido {
@@ -231,23 +258,23 @@ impl App {
     fn registrar(&self, si: bool) {
         self.escucha.take();
         if si {
-            // La miniatura se hace aquí, en el hilo que escucha, para no parar la ventana.
-            let recibir = |n: Result<Nuevo>| {
-                let listo = n.and_then(|n| Ok((miniatura(&n)?, n)));
-                en_la_ventana(move |app| match listo {
-                    Ok((mini, n)) => app.agregar(n, mini),
-                    Err(e) => app.contar(format!("No se guardó lo último que copiaste: {e:#}")),
-                });
-            };
-            match portapapeles::escuchar(recibir) {
+            match portapapeles::escuchar(|n| recibir(n, false)) {
                 Ok(e) => *self.escucha.borrow_mut() = Some(e),
                 Err(e) => self.contar(format!("{e:#}")),
             }
         }
     }
 
-    fn agregar(&self, n: Nuevo, mini: Option<Vec<u8>>) {
-        self.intentar(|a| a.historial.borrow_mut().agregar_con(n, mini, sistema::ahora()).map(drop));
+    fn agregar(&self, n: Nuevo, mini: Option<Miniatura>, elegir: bool) {
+        self.intentar(|a| {
+            let id = a.historial.borrow_mut().agregar_con(n, mini, sistema::ahora())?;
+            if let (true, true, Some(id)) = (elegir, a.visible.get(), id) {
+                a.refrescar();
+                a.vista.elegir(id);
+                a.ui.invoke_mostrar_elegido();
+            }
+            Ok(())
+        });
     }
 
     /// Hace algo con el historial, enseña cómo queda y, si falla, lo cuenta.
@@ -378,6 +405,9 @@ impl App {
         self.vista.poner_ajustes(&nuevos);
         self.vista.vestir(&nuevos);
         self.ayudas.reposar(nuevos.reposo);
+        if clave == "arranque" {
+            self.poner_arranque(true);
+        }
         if clave == "tamano"
             && let Some(h) = ventana::hwnd(self.ui.window())
         {
@@ -391,6 +421,15 @@ impl App {
         let nuevo = atajo::vigilar(a, avisar)?;
         *self.vigia.borrow_mut() = Some(nuevo);
         Ok(())
+    }
+
+    /// Al empezar también, por si Calco cambió de carpeta.
+    fn poner_arranque(&self, a_mano: bool) {
+        if self.con_windows
+            && let Err(e) = sistema::arrancar_con_windows(self.ajustes.borrow().arranque.unwrap_or(true), a_mano)
+        {
+            self.contar(format!("{e:#}"));
+        }
     }
 
     fn guardar_ajustes(&self) {

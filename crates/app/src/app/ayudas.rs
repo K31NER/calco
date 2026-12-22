@@ -12,19 +12,39 @@ use std::{
 
 use anyhow::{Context, Result};
 use calco_nucleo::{
-    Ajustes, Elemento, MAX_TEXTO, Reposo, Tipo,
+    Ajustes, Elemento, MAX_TEXTO, Medio, Nuevo, Reposo, Salida, Tipo, en_la_web,
     ia::{Paquete, Peticion, Respuesta},
+};
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, Win32WindowHandle, WindowHandle,
 };
 use slint::ComponentHandle;
 
-use super::{App, carpetas::suelto, en_la_ventana};
+use super::{App, carpetas::suelto, en_la_ventana, recibir};
 use crate::{
-    conversor::{self, Conversion, Entrada},
+    conversor::{self, Conversion, Entrada, SIN_FONDO},
     ia::Ia,
     portapapeles, sistema,
     ui::{Acciones, Ayuda, Opciones},
-    ventana::opciones,
+    ventana::{self, opciones},
 };
+
+/// La ventana de Calco, para que otra se abra delante de ella desde otro hilo.
+struct Duena(isize);
+
+impl HasWindowHandle for Duena {
+    fn window_handle(&self) -> std::result::Result<WindowHandle<'_>, HandleError> {
+        let h = std::num::NonZeroIsize::new(self.0).ok_or(HandleError::Unavailable)?;
+        // La ventana de Calco existe mientras Calco está en marcha.
+        Ok(unsafe { WindowHandle::borrow_raw(Win32WindowHandle::new(h).into()) })
+    }
+}
+
+impl HasDisplayHandle for Duena {
+    fn display_handle(&self) -> std::result::Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::windows())
+    }
+}
 
 const NADA: i32 = 0;
 const TRABAJANDO: i32 = 1;
@@ -130,10 +150,19 @@ fn espera(r: Reposo) -> Duration {
 }
 
 /// Prepara el trabajo que corresponde a un botón.
-fn trabajo(que: &str, e: &Elemento, a: &Ajustes) -> Result<Trabajo> {
+fn trabajo(que: &str, e: &Elemento, a: &Ajustes, salida: &Path) -> Result<Trabajo> {
     let texto = || e.texto.clone();
     let (clave, titulo, haciendo, peticion) = match que {
-        "texto" => ("texto".into(), "Texto de la imagen", "Sacando el texto", Peticion::SacarTexto),
+        "texto" => {
+            let clave = e.rutas.first().map_or("texto".into(), |r| format!("texto {}", cambio(r)));
+            (clave, "Texto de la imagen", "Sacando el texto", Peticion::SacarTexto)
+        }
+        "traer" => {
+            let p = Peticion::Traer { url: texto(), carpeta: salida.into() };
+            let que =
+                if en_la_web(&e.texto) == Some(Medio::Audio) { "Trayendo el audio" } else { "Trayendo la imagen" };
+            (String::new(), "Traer", que, p)
+        }
         "traducir" => ("traducir".into(), "Traducción", "Traduciendo", Peticion::Traducir { texto: texto() }),
         "escuchar" => {
             let p = Peticion::Escuchar { texto: texto(), con: a.voz };
@@ -141,19 +170,22 @@ fn trabajo(que: &str, e: &Elemento, a: &Ajustes) -> Result<Trabajo> {
         }
         "transcribir" => {
             let ruta = e.rutas.first().context("el audio ya no está")?.clone();
-            // Si el archivo cambia, lo que se sacó de él ya no vale.
-            let cambio = ruta.metadata().and_then(|m| m.modified()).ok();
-            let cambio = cambio.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-            let clave = format!("transcribir {:?} {cambio}", a.transcriptor);
+            let clave = format!("transcribir {:?} {}", a.transcriptor, cambio(&ruta));
             (clave, "Transcripción", "Transcribiendo", Peticion::Transcribir { ruta, con: a.transcriptor })
         }
         _ => anyhow::bail!("Calco no sabe hacer eso"),
     };
-    let adjunto = match (&peticion, &e.imagen) {
+    let adjunto = match (&peticion, e.imagen.as_ref().or(e.rutas.first())) {
         (Peticion::SacarTexto, Some(r)) => std::fs::read(r).context("la imagen ya no está")?,
         _ => Vec::new(),
     };
     Ok(Trabajo { elemento: e.id, clave, titulo, haciendo, peticion, adjunto })
+}
+
+/// Cuándo cambió un archivo por última vez. Si cambia, lo que se sacó de él ya no vale.
+fn cambio(r: &Path) -> u128 {
+    let t = r.metadata().and_then(|m| m.modified()).ok();
+    t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis())
 }
 
 /// Lo que se va a convertir y su extensión.
@@ -233,7 +265,38 @@ impl App {
         h.on_abrir_carpeta(con!(|app| app.abrir_carpeta()));
         h.on_convertir(con!(|app, a| app.convertir(&a)));
         h.on_mas(con!(|app| app.mas_formatos()));
+        let app = self.clone();
+        self.ui.global::<Opciones>().on_elegir_carpeta(move || app.elegir_carpeta());
         self.buscar_filee();
+    }
+
+    /// Pregunta dónde guardar lo convertido, sin parar la ventana.
+    fn elegir_carpeta(&self) {
+        let Some(h) = ventana::hwnd(self.ui.window()) else { return };
+        let duena = Duena(h as isize);
+        let ahora = self.salida().ok().filter(|r| r.is_dir());
+        // Al ir a la otra ventana, esta no debe cerrarse.
+        self.con_foco.set(false);
+        thread::spawn(move || {
+            let mut d = rfd::FileDialog::new().set_title("Dónde guardar lo convertido").set_parent(&duena);
+            if let Some(r) = ahora {
+                d = d.set_directory(r);
+            }
+            let elegida = d.pick_folder();
+            en_la_ventana(move |app| {
+                if let Some(r) = elegida {
+                    app.cambiar("salida", &r.to_string_lossy());
+                }
+            });
+        });
+    }
+
+    fn salida(&self) -> Result<PathBuf> {
+        Ok(match &self.ajustes.borrow().salida {
+            Salida::Calco => self.ayudas.convertidos.clone(),
+            Salida::Escritorio => sistema::escritorio().context("Windows no dice dónde está el Escritorio")?,
+            Salida::Carpeta(c) => c.clone(),
+        })
     }
 
     pub(super) fn buscar_filee(&self) {
@@ -271,8 +334,9 @@ impl App {
                 self.elegir_formato(e);
                 return Ok(());
             }
-            let t = trabajo(que, &e, &self.ajustes.borrow())?;
-            match self.historial.borrow().resultado(id, &t.clave)? {
+            let t = trabajo(que, &e, &self.ajustes.borrow(), &self.ayudas.convertidos)?;
+            let ya = self.historial.borrow().resultado(id, &t.clave)?;
+            match ya {
                 Some(ya) => self.ensenar(t.titulo, suelto(ya), ""),
                 None => self.empezar(t),
             }
@@ -311,7 +375,11 @@ impl App {
     }
 
     fn pensar(&self, t: Trabajo) {
-        let detalle = if self.ayudas.ia.cargada() { "" } else { "La primera vez tarda un poco más." };
+        let detalle = if self.ayudas.ia.cargada() || t.peticion.paquetes().is_empty() {
+            ""
+        } else {
+            "La primera vez tarda un poco más."
+        };
         self.poner_hoja(TRABAJANDO, t.haciendo, detalle);
         self.ayudas.ia.pedir(self.ayudas.nuevo_turno(), t.peticion.clone(), t.adjunto.clone());
         self.ayudas.estado.replace(Estado::Pensando(t));
@@ -326,6 +394,10 @@ impl App {
         }
         match (self.ayudas.estado.take(), r) {
             (Estado::Bajando(t), Respuesta::Hecho) => self.pensar(t),
+            (Estado::Pensando(t), Respuesta::Texto(x)) if matches!(t.peticion, Peticion::Traer { .. }) => {
+                self.quitar_ayuda();
+                recibir(Ok(Nuevo::Archivos(vec![x.into()])), true);
+            }
             (Estado::Pensando(t), Respuesta::Texto(x)) => {
                 if x.trim().is_empty() {
                     return self.poner_hoja_de_fallo("No se encontró ningún texto.", Estado::Fallo(t));
@@ -350,9 +422,14 @@ impl App {
             _ => String::new(),
         };
         self.poner_hoja(FORMATOS, "Convertir a…", &que);
+        let es_imagen = e.miniatura.is_some();
+        self.hoja().set_con_fondo(es_imagen);
         let ya = e.rutas.first().map(|r| extension(r)).unwrap_or_default();
-        let primeros: Vec<_> =
-            conversor::principales(e.tipo).iter().filter(|f| **f != ya).map(|f| f.to_string()).collect();
+        let primeros: Vec<_> = conversor::principales(if es_imagen { Tipo::Imagen } else { e.tipo })
+            .iter()
+            .filter(|f| **f != ya)
+            .map(|f| f.to_string())
+            .collect();
         let vacio = primeros.is_empty();
         self.poner_formatos(primeros);
         self.hoja().set_hay_mas(true);
@@ -399,10 +476,14 @@ impl App {
         let formato = a.to_owned();
         let avisar = move |r| en_la_ventana(move |app| app.convirtio(n, r, &formato));
         let empezada = entrada(&e, &sistema::fecha())
-            .and_then(|(en, _)| Conversion::empezar(filee, en, a.into(), self.ayudas.convertidos.clone(), avisar));
+            .and_then(|(en, _)| Conversion::empezar(filee, en, a.into(), self.salida()?, avisar));
         match empezada {
             Ok(c) => {
-                self.poner_hoja(TRABAJANDO, &format!("Convirtiendo a {}", a.to_uppercase()), "");
+                let haciendo = match a {
+                    SIN_FONDO => "Quitando el fondo".into(),
+                    _ => format!("Convirtiendo a {}", a.to_uppercase()),
+                };
+                self.poner_hoja(TRABAJANDO, &haciendo, "");
                 self.ayudas.estado.replace(Estado::Convirtiendo { de: e, _en_marcha: c });
             }
             Err(x) => self.poner_hoja_de_fallo(&format!("{x:#}"), Estado::FalloAlConvertir(e)),
@@ -419,13 +500,25 @@ impl App {
                 let e = convertido(rutas, a);
                 // Con la ventana cerrada, puede haber algo más nuevo en el portapapeles.
                 let copiado = self.visible.get() && portapapeles::escribir(&e).is_ok();
-                let detalle = match (copiado, e.rutas.is_empty()) {
-                    (true, true) => "Ya está copiado.",
-                    (true, false) => "Ya está copiado. También queda en la carpeta Calco de Descargas.",
-                    (false, true) => "",
-                    (false, false) => "Está en la carpeta Calco de Descargas.",
+                let salida = self.ajustes.borrow().salida.clone();
+                let donde = match &salida {
+                    Salida::Calco => "Está en tu lista y en la carpeta Calco de Descargas.".into(),
+                    Salida::Escritorio => "Está en el Escritorio.".into(),
+                    Salida::Carpeta(c) => format!("Está en {}.", c.display()),
                 };
-                self.ensenar("Convertido", e, detalle);
+                if salida == Salida::Calco {
+                    let n = if e.rutas.is_empty() {
+                        Nuevo::Texto(e.texto.clone())
+                    } else {
+                        Nuevo::Archivos(e.rutas.clone())
+                    };
+                    recibir(Ok(n), true);
+                }
+                self.ensenar(
+                    if a == SIN_FONDO { "Sin fondo" } else { "Convertido" },
+                    e,
+                    &if copiado { format!("Ya está copiado. {donde}") } else { donde },
+                );
             }
             Err(e) => self.poner_hoja_de_fallo(&format!("{e:#}"), Estado::FalloAlConvertir(de)),
         }
@@ -541,23 +634,32 @@ mod tests {
         let audio = d.path().join("nota.m4a");
         fs::write(&audio, "x").unwrap();
         let mut a = Ajustes { voz: Voz::Supertonic, ..Default::default() };
-        let t = trabajo("traducir", &suelto("hola".into()), &a).unwrap();
+        let t = trabajo("traducir", &suelto("hola".into()), &a, d.path()).unwrap();
         assert_eq!((t.peticion, t.clave.as_str()), (Peticion::Traducir { texto: "hola".into() }, "traducir"));
-        let t = trabajo("escuchar", &suelto("hola".into()), &a).unwrap();
+        let t = trabajo("escuchar", &suelto("hola".into()), &a, d.path()).unwrap();
         assert_eq!(t.peticion, Peticion::Escuchar { texto: "hola".into(), con: Voz::Supertonic });
         assert_eq!(t.clave, "", "leer no deja nada que guardar");
 
         let e = Elemento { rutas: vec![audio.clone()], ..suelto(String::new()) };
-        let uno = trabajo("transcribir", &e, &a).unwrap().clave;
-        assert_eq!(trabajo("transcribir", &e, &a).unwrap().clave, uno);
+        let uno = trabajo("transcribir", &e, &a, d.path()).unwrap().clave;
+        assert_eq!(trabajo("transcribir", &e, &a, d.path()).unwrap().clave, uno);
         a.transcriptor = Transcriptor::Cohere;
-        assert_ne!(trabajo("transcribir", &e, &a).unwrap().clave, uno, "otro modelo, otro resultado");
+        assert_ne!(trabajo("transcribir", &e, &a, d.path()).unwrap().clave, uno, "otro modelo, otro resultado");
 
         let png = d.path().join("x.png");
         fs::write(&png, "png").unwrap();
         let e = Elemento { imagen: Some(png), tipo: Tipo::Imagen, ..suelto(String::new()) };
-        assert_eq!(trabajo("texto", &e, &a).unwrap().adjunto, b"png");
-        assert!(trabajo("bailar", &e, &a).is_err());
+        assert_eq!(trabajo("texto", &e, &a, d.path()).unwrap().adjunto, b"png");
+        assert!(trabajo("bailar", &e, &a, d.path()).is_err());
+
+        let jpg = d.path().join("x.jpg");
+        fs::write(&jpg, "jpg").unwrap();
+        let e = Elemento { rutas: vec![jpg], miniatura: Some("m".into()), ..suelto(String::new()) };
+        let t = trabajo("texto", &e, &a, d.path()).unwrap();
+        assert_eq!((&t.adjunto[..], t.clave.starts_with("texto ")), (&b"jpg"[..], true));
+
+        let t = trabajo("traer", &suelto("https://a.com/a.mp3".into()), &a, d.path()).unwrap();
+        assert_eq!(t.peticion, Peticion::Traer { url: "https://a.com/a.mp3".into(), carpeta: d.path().into() });
     }
 
     #[test]

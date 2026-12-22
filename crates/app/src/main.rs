@@ -21,7 +21,12 @@ fn main() -> ExitCode {
         Some("--datos") => args.get(1).context("falta la carpeta").and_then(|c| {
             // Todo dentro, para probar sin tocar nada del usuario.
             let datos = PathBuf::from(c);
-            correr(Lugares { modelos: datos.join("modelos"), convertidos: datos.join("convertidos"), datos })
+            correr(Lugares {
+                modelos: datos.join("modelos"),
+                convertidos: datos.join("convertidos"),
+                datos,
+                con_windows: false,
+            })
         }),
         _ => lugares().and_then(correr),
     };
@@ -43,6 +48,7 @@ fn lugares() -> Result<Lugares> {
         datos: de("APPDATA")?.join("Calco"),
         modelos: locales.join("modelos"),
         convertidos: descargas.unwrap_or_else(|| locales.join("convertidos")),
+        con_windows: true,
     })
 }
 

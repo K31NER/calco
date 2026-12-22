@@ -12,7 +12,10 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavio
 use sha2::{Digest, Sha256};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::tipo::{Nuevo, Tipo, cabe, clasificar};
+use crate::{
+    medio::{abrir_imagen, es_imagen},
+    tipo::{MAX_IMAGEN, Nuevo, Tipo, cabe, clasificar},
+};
 
 const BASE: &str = "calco.db";
 const IMAGENES: &str = "imagenes";
@@ -72,7 +75,7 @@ impl Historial {
     }
 
     /// Como [`Historial::agregar`], con la miniatura ya hecha en otro hilo por [`miniatura`].
-    pub fn agregar_con(&mut self, n: Nuevo, mini: Option<Vec<u8>>, ahora: i64) -> Result<Option<i64>> {
+    pub fn agregar_con(&mut self, n: Nuevo, mini: Option<Miniatura>, ahora: i64) -> Result<Option<i64>> {
         if !cabe(&n) {
             return Ok(None);
         }
@@ -85,7 +88,15 @@ impl Historial {
                 |f| f.get(0),
             )
             .optional()?;
-        if ya.is_some() {
+        if let Some(id) = ya {
+            // El archivo puede haber cambiado desde la otra vez.
+            if let (Nuevo::Archivos(_), Some(m)) = (&n, &mini) {
+                let nombre = self.guardar_imagen(&huella, None, &m.png)?;
+                self.con.execute(
+                    "UPDATE elementos SET imagen = ?2, ancho = ?3, alto = ?4 WHERE id = ?1",
+                    params![id, nombre, m.medidas.0, m.medidas.1],
+                )?;
+            }
             return Ok(ya);
         }
         let tipo = numero(clasificar(&n));
@@ -94,10 +105,14 @@ impl Historial {
             Nuevo::Texto(t) => texto = t,
             Nuevo::Html { html: h, texto: t } => (texto, html) = (t, Some(h)),
             Nuevo::Imagen { png, ancho, alto } => {
-                imagen = Some(self.guardar_imagen(&huella, &png, &mini.context("falta la miniatura")?)?);
+                imagen = Some(self.guardar_imagen(&huella, Some(&png), &mini.context("falta la miniatura")?.png)?);
                 medidas = Some((ancho, alto));
             }
             Nuevo::Archivos(r) => {
+                if let Some(m) = mini {
+                    imagen = Some(self.guardar_imagen(&huella, None, &m.png)?);
+                    medidas = Some(m.medidas);
+                }
                 rutas = r.iter().map(|p| p.to_string_lossy().into_owned()).collect();
                 let nombres = r.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy());
                 texto = nombres.collect::<Vec<_>>().join("\n");
@@ -111,7 +126,7 @@ impl Historial {
                 tipo,
                 texto,
                 html,
-                if imagen.is_some() { "imagen captura".into() } else { plano(&texto) },
+                if tipo == numero(Tipo::Imagen) { "imagen captura".into() } else { plano(&texto) },
                 imagen,
                 medidas.map(|m| m.0),
                 medidas.map(|m| m.1),
@@ -197,11 +212,11 @@ impl Historial {
         Ok(imagenes.len())
     }
 
-    /// Guarda el PNG y su miniatura. Devuelve el nombre común de los dos archivos.
-    fn guardar_imagen(&self, huella: &[u8], png: &[u8], mini: &[u8]) -> Result<String> {
+    /// Guarda la miniatura y, si no es ya un archivo del usuario, el PNG. Devuelve el nombre común de los dos archivos.
+    fn guardar_imagen(&self, huella: &[u8], png: Option<&[u8]>, mini: &[u8]) -> Result<String> {
         let nombre: String = huella.iter().take(16).map(|b| format!("{b:02x}")).collect();
         let (ruta, ruta_mini) = self.archivos(&nombre);
-        let hecho = fs::write(&ruta, png).and_then(|()| fs::write(&ruta_mini, mini));
+        let hecho = png.map_or(Ok(()), |p| fs::write(&ruta, p)).and_then(|()| fs::write(&ruta_mini, mini));
         if hecho.is_err() {
             self.quitar_archivos(std::slice::from_ref(&nombre));
         }
@@ -226,35 +241,51 @@ impl Historial {
         let archivos = f.get::<_, Option<String>>(4)?.map(|n| self.archivos(&n));
         let (imagen, miniatura) = archivos.unzip();
         let rutas: String = f.get(7)?;
+        let rutas: Vec<PathBuf> = serde_json::from_str(&rutas).unwrap_or_default();
         Ok(Elemento {
             id: f.get(0)?,
             tipo: tipo_de(f.get(1)?),
             texto: f.get(2)?,
             html: f.get(3)?,
-            imagen,
+            // De un archivo del usuario solo se guarda la miniatura.
+            imagen: imagen.filter(|_| rutas.is_empty()),
             miniatura,
             medidas: f.get::<_, Option<u32>>(5)?.zip(f.get(6)?),
-            rutas: serde_json::from_str(&rutas).unwrap_or_default(),
+            rutas,
             fijado: f.get(8)?,
             copiado: f.get(9)?,
         })
     }
 }
 
-/// La miniatura de una imagen, en PNG; `None` si no es una imagen o no cabe en el historial.
+pub struct Miniatura {
+    pub png: Vec<u8>,
+    /// De la imagen original.
+    pub medidas: (u32, u32),
+}
+
+/// La miniatura de una imagen; `None` si no es una imagen o es demasiado grande.
 /// Tarda: mejor fuera del hilo de la ventana.
-pub fn miniatura(n: &Nuevo) -> Result<Option<Vec<u8>>> {
-    let Nuevo::Imagen { png, .. } = n else { return Ok(None) };
-    if !cabe(n) {
-        return Ok(None);
-    }
-    let grande = image::load_from_memory(png).context("imagen ilegible")?;
+pub fn miniatura(n: &Nuevo) -> Result<Option<Miniatura>> {
+    let grande = match n {
+        Nuevo::Imagen { png, .. } if cabe(n) => abrir_imagen(png)?,
+        Nuevo::Archivos(r) => match &r[..] {
+            [r] if es_imagen(r) && r.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_IMAGEN as u64) => {
+                // Un archivo que no se deja abrir se guarda igual, sin miniatura.
+                let Some(i) = fs::read(r).ok().and_then(|b| abrir_imagen(&b).ok()) else { return Ok(None) };
+                i
+            }
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let medidas = (grande.width(), grande.height());
     let alto =
         (u64::from(grande.height()) * u64::from(ANCHO_MINIATURA) / u64::from(grande.width().max(1))).clamp(1, 600);
     let mini = if grande.width() > ANCHO_MINIATURA { grande.thumbnail(ANCHO_MINIATURA, alto as u32) } else { grande };
     let mut b = Cursor::new(Vec::new());
     mini.write_to(&mut b, image::ImageFormat::Png)?;
-    Ok(Some(b.into_inner()))
+    Ok(Some(Miniatura { png: b.into_inner(), medidas }))
 }
 
 fn conectar(base: &Path) -> rusqlite::Result<Connection> {
