@@ -71,7 +71,8 @@ pub(super) struct Ayudas {
     ia: Ia,
     modelos: PathBuf,
     convertidos: PathBuf,
-    filee: Option<PathBuf>,
+    /// Se vuelve a buscar al abrir la ventana: puede instalarse con Calco en marcha.
+    filee: RefCell<Option<PathBuf>>,
     /// El número de lo último que se pidió. Lo que llegue con otro ya no interesa.
     turno: Cell<u64>,
     reposo: Cell<Reposo>,
@@ -92,7 +93,7 @@ impl Ayudas {
             ia,
             modelos,
             convertidos,
-            filee: conversor::buscar(),
+            filee: RefCell::default(),
             turno: Cell::default(),
             reposo: Cell::new(reposo),
             estado: RefCell::default(),
@@ -228,9 +229,18 @@ impl App {
         h.on_abrir_carpeta(con!(|app| app.abrir_carpeta()));
         h.on_convertir(con!(|app, a| app.convertir(&a)));
         h.on_mas(con!(|app| app.mas_formatos()));
-        self.ui.global::<Opciones>().set_filee(self.ayudas.filee.is_some());
+        self.buscar_filee();
+    }
+
+    pub(super) fn buscar_filee(&self) {
+        if self.ayudas.filee.borrow().is_some() {
+            return;
+        }
+        let encontrado = conversor::buscar();
+        self.ui.global::<Opciones>().set_filee(encontrado.is_some());
+        self.ayudas.filee.replace(encontrado.clone());
         // Preguntarle a Filee tarda: sus botones aparecen en cuanto responde.
-        if let Some(filee) = self.ayudas.filee.clone() {
+        if let Some(filee) = encontrado {
             thread::spawn(move || {
                 let r = conversor::extensiones(&filee);
                 en_la_ventana(move |app| app.sabe_convertir(r));
@@ -362,7 +372,7 @@ impl App {
             },
             _ => return,
         };
-        let Some(filee) = self.ayudas.filee.clone() else { return };
+        let Some(filee) = self.ayudas.filee.borrow().clone() else { return };
         self.hoja().set_hay_mas(false);
         let n = self.ayudas.nuevo_turno();
         thread::spawn(move || {
@@ -380,7 +390,7 @@ impl App {
 
     fn convertir(&self, a: &str) {
         let Estado::EligeFormato(e) = self.ayudas.estado.take() else { return };
-        let Some(filee) = self.ayudas.filee.clone() else { return };
+        let Some(filee) = self.ayudas.filee.borrow().clone() else { return };
         let n = self.ayudas.nuevo_turno();
         let formato = a.to_owned();
         let avisar = move |r| en_la_ventana(move |app| app.convirtio(n, r, &formato));

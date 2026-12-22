@@ -175,16 +175,8 @@ impl App {
         let opciones = ui.global::<Opciones>();
         opciones.on_cambiar(con!(|app, clave, valor| app.cambiar(&clave, &valor)));
         opciones.on_limpiar(con!(|app| app.limpiar_ahora()));
-        opciones.on_abrir_windows(|| unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                w!("open"),
-                w!("ms-settings:clipboard"),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            );
-        });
+        opciones.on_abrir_windows(|| abrir_direccion(w!("ms-settings:clipboard")));
+        opciones.on_descargar_filee(|| abrir_direccion(w!("https://github.com/KnifeLemon/Filee/releases/latest")));
         ui.on_buscar(con!(|app, _texto| {
             if app.ui.get_pestana() == 1 {
                 app.ui.global::<crate::ui::Guardados>().set_elegido(0);
@@ -287,6 +279,7 @@ impl App {
             return self.cerrar();
         }
         self.destino.set(pegar::frente());
+        self.buscar_filee();
         self.con_foco.set(false);
         self.ui.set_busca("".into());
         self.refrescar();
@@ -422,6 +415,11 @@ impl App {
             Err(e) => format!("{e:#}"),
         });
     }
+}
+
+fn abrir_direccion(d: *const u16) {
+    let nada = std::ptr::null();
+    unsafe { ShellExecuteW(std::ptr::null_mut(), w!("open"), d, nada, nada, SW_SHOWNORMAL) };
 }
 
 fn mover(h: HWND, ((x, y), (ancho, alto)): ((i32, i32), (i32, i32))) {

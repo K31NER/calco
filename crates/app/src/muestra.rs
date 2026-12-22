@@ -1,6 +1,6 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|dias|pregunta|aviso|ia|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|dias|pregunta|aviso|sinfilee|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
@@ -166,9 +166,10 @@ pub fn correr(args: &[String]) -> Result<()> {
     vista.vestir(&ajustes);
     ui.invoke_preparar();
     ui.set_elegido(2);
-    ui.set_pestana(if hay("ajustes") || hay("ia") || hay("menu") || hay("dias") { 2 } else { 0 });
+    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || hay("menu") || hay("dias") { 2 } else { 0 });
     guardados(&ui, &hay)?;
     ayuda(&ui, &hay);
+    ui.global::<crate::ui::Opciones>().set_filee(!hay("sinfilee"));
     ui.set_menu(hay("menu"));
     ui.set_preguntar(hay("pregunta"));
     if hay("aviso") {

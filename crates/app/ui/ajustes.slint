@@ -16,6 +16,7 @@ export global Opciones {
     callback cambiar(string, string);
     callback limpiar();
     callback abrir-windows();
+    callback descargar-filee();
 
     out property <[Opcion]> limpiezas: [
         { valor: "apagar", nombre: "Al apagar", nota: "Cada vez que apagas el equipo" },
@@ -195,9 +196,30 @@ export component PaginaAjustes inherits Rectangle {
                 }
                 Renglon {
                     nota: true;
+                    nombre: "Todo se hace en tu equipo. Los modelos se descargan la primera vez que los usas.";
+                }
+            }
+            Grupo {
+                Renglon {
+                    primero: true;
+                    nombre: "Convertir archivos";
+                    if Opciones.filee: Text {
+                        text: "Con Filee";
+                        color: Tema.texto2;
+                        font-size: 13px;
+                    }
+                    if !Opciones.filee: Boton {
+                        texto: "Descargar Filee";
+                        nombre: "Abrir la página de descarga de Filee";
+                        principal: true;
+                        pulsado => { Opciones.descargar-filee(); }
+                    }
+                }
+                Renglon {
+                    nota: true;
                     nombre: Opciones.filee
-                        ? "Todo se hace en tu equipo. Lo convertido queda en Descargas, en la carpeta Calco."
-                        : "Todo se hace en tu equipo. Para convertir archivos, instala Filee.";
+                        ? "Lo convertido queda en Descargas, en la carpeta Calco."
+                        : "Para convertir imágenes, audio y documentos hace falta Filee, un programa gratuito. Al instalarlo aparecerá el botón Convertir.";
                 }
             }
             Grupo {
