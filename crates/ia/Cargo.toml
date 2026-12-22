@@ -11,8 +11,11 @@ anyhow = "1"
 calco-nucleo = { path = "../nucleo" }
 half = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
+lewton = "0.10"
 libloading = "0.8"
 ocria = { path = "../ocria" }
+ogg = "0.8"
+opus-decoder = "0.1"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "half"] }
 serde_json = "1"
 sha2 = "0.10"

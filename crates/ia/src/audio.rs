@@ -1,8 +1,15 @@
 //! Lee cualquier audio que entienda Windows y lo deja como lo piden los modelos: mono, 16 kHz.
 
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{BufReader, Read, Seek},
+    path::Path,
+};
 
 use anyhow::{Context, Result, ensure};
+use lewton::inside_ogg::OggStreamReader;
+use ogg::PacketReader;
+use opus_decoder::OpusDecoder;
 use windows::{
     Win32::{
         Media::MediaFoundation::*,
@@ -17,7 +24,10 @@ const MAX_HORAS: usize = 4;
 
 pub fn leer(ruta: &Path) -> Result<Vec<f32>> {
     ensure!(ruta.is_file(), "El archivo ya no está en {}", ruta.display());
-    let (muestras, hz) = descifrar(ruta).context("Windows no pudo leer este audio")?;
+    let mut inicio = [0; 4];
+    let es_ogg = File::open(ruta)?.read_exact(&mut inicio).is_ok() && &inicio == b"OggS";
+    let leido = if es_ogg { descifrar_ogg(ruta) } else { descifrar(ruta) };
+    let (muestras, hz) = leido.context("No se pudo leer este audio")?;
     ensure!(!muestras.is_empty(), "El archivo no tiene sonido");
     Ok(a_16k(&muestras, hz))
 }
@@ -69,6 +79,44 @@ fn descifrar(ruta: &Path) -> Result<(Vec<f32>, usize)> {
             ensure!(v.len() < MAX_HORAS * 3600 * hz, "El audio dura más de {MAX_HORAS} horas");
         }
     }
+}
+
+/// OGG, con OPUS (las notas de voz de WhatsApp) o Vorbis dentro. Windows no suele leerlo.
+fn descifrar_ogg(ruta: &Path) -> Result<(Vec<f32>, usize)> {
+    let mut paquetes = PacketReader::new(BufReader::new(File::open(ruta)?));
+    let cabecera = paquetes.read_packet_expected()?;
+    if cabecera.data.starts_with(b"OpusHead") && cabecera.data.len() >= 19 {
+        return Ok((opus(paquetes, &cabecera.data)?, HZ));
+    }
+    let mut v = Vec::new();
+    let mut de = OggStreamReader::new(BufReader::new(File::open(ruta)?))?;
+    let (hz, canales) = (de.ident_hdr.audio_sample_rate as usize, usize::from(de.ident_hdr.audio_channels).max(1));
+    while let Some(p) = de.read_dec_packet_itl()? {
+        let media = |f: &[i16]| f.iter().map(|s| f32::from(*s) / 32768.0).sum::<f32>() / canales as f32;
+        v.extend(p.chunks_exact(canales).map(media));
+        ensure!(v.len() < MAX_HORAS * 3600 * hz, "El audio dura más de {MAX_HORAS} horas");
+    }
+    Ok((v, hz))
+}
+
+fn opus<R: Read + Seek>(mut paquetes: PacketReader<R>, cabecera: &[u8]) -> Result<Vec<f32>> {
+    ensure!(cabecera[18] == 0, "Este audio tiene más de dos canales");
+    let mut d = OpusDecoder::new(HZ as u32, 1)?;
+    let mut trozo = vec![0.0; d.max_frame_size_per_channel()];
+    let mut v = Vec::new();
+    // Después de la cabecera van los comentarios.
+    paquetes.read_packet_expected()?;
+    while let Some(p) = paquetes.read_packet()? {
+        // Un paquete roto es un hueco de milisegundos, no motivo para perder el resto.
+        if let Ok(n) = d.decode_float(&p.data, &mut trozo, false) {
+            v.extend_from_slice(&trozo[..n]);
+        }
+        ensure!(v.len() < MAX_HORAS * 3600 * HZ, "El audio dura más de {MAX_HORAS} horas");
+    }
+    // Lo primero es relleno del codificador, contado a 48 kHz.
+    let sobra = usize::from(u16::from_le_bytes([cabecera[10], cabecera[11]])) / 3;
+    v.drain(..sobra.min(v.len()));
+    Ok(v)
 }
 
 /// Cambia la frecuencia con un filtro que evita que los agudos se cuelen como ruido.
@@ -172,7 +220,25 @@ mod tests {
 
         let malo = d.path().join("no.mp3");
         std::fs::write(&malo, "no soy un audio").unwrap();
-        assert!(format!("{:#}", leer(&malo).unwrap_err()).contains("no pudo leer"));
+        assert!(format!("{:#}", leer(&malo).unwrap_err()).contains("No se pudo leer"));
         assert!(format!("{:#}", leer(&d.path().join("x.wav")).unwrap_err()).contains("ya no está"));
+    }
+
+    /// Las notas de voz de WhatsApp son OPUS, que Windows no lee.
+    #[test]
+    fn lee_ogg_con_opus_y_con_vorbis() {
+        for (nombre, a, b) in [("tono.opus", 15_900, 16_350), ("tono.ogg", 15_800, 16_350)] {
+            let y = leer(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/datos").join(nombre)).unwrap();
+            assert!((a..=b).contains(&y.len()), "{nombre}: {}", y.len());
+            // Cruces por cero: 440 por segundo, dos por vuelta.
+            let medio = &y[4_000..12_000];
+            let cruces = medio.windows(2).filter(|p| p[0].signum() != p[1].signum()).count();
+            assert!((436..=444).contains(&cruces), "{nombre}: {cruces}");
+            assert!(fuerza(medio) > 0.03, "{nombre}");
+        }
+        let d = tempfile::TempDir::new().unwrap();
+        let r = d.path().join("cortada.opus");
+        std::fs::write(&r, b"OggS y nada").unwrap();
+        assert!(leer(&r).is_err());
     }
 }
