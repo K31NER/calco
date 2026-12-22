@@ -187,3 +187,18 @@ fn espera_si_esta_ocupado() {
     assert_eq!(leer().unwrap(), Some(Nuevo::Texto("al final".into())));
     h.join().unwrap();
 }
+
+/// Muchos programas copian en varios pasos. Leer entre medias les haría fallar a ellos.
+#[test]
+#[serial]
+fn deja_terminar_al_que_copia() {
+    aislar();
+    let (tx, rx) = mpsc::channel();
+    let _escucha = escuchar(move |n| tx.send(n).unwrap()).unwrap();
+    for paso in ["a", "a b", "a b c"] {
+        poner(&[(CF_UNICODETEXT as u32, &utf16(paso))]);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Nuevo::Texto("a b c".into()));
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "un solo aviso");
+}

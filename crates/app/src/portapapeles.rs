@@ -41,6 +41,10 @@ const DIBV5: u32 = CF_DIBV5 as u32;
 const INTENTOS: u32 = 10;
 const PAUSA: Duration = Duration::from_millis(30);
 
+/// Lo que se espera antes de leer. Muchos programas copian en varios pasos, y encontrarse
+/// el portapapeles ocupado a mitad les haría fallar.
+const CALMA: Duration = Duration::from_millis(80);
+
 fn formato(nombre: windows_sys::core::PCWSTR) -> u32 {
     unsafe { RegisterClipboardFormatW(nombre) }
 }
@@ -342,7 +346,22 @@ pub fn escuchar(avisar: impl Fn(Nuevo) + Send + 'static) -> Result<Escucha> {
         while unsafe { GetMessageW(&mut m, null_mut(), 0, 0) } > 0 {
             if m.message != WM_CLIPBOARDUPDATE {
                 unsafe { DispatchMessageW(&m) };
-            } else if !hay(marca_propia()) {
+                continue;
+            }
+            // Cada aviso nuevo vuelve a empezar la espera; al final se lee una sola vez.
+            loop {
+                thread::sleep(CALMA);
+                let mut otro = false;
+                while unsafe { PeekMessageW(&mut m, null_mut(), WM_CLIPBOARDUPDATE, WM_CLIPBOARDUPDATE, PM_REMOVE) }
+                    != 0
+                {
+                    otro = true;
+                }
+                if !otro {
+                    break;
+                }
+            }
+            if !hay(marca_propia()) {
                 match leer() {
                     Ok(Some(n)) => avisar(n),
                     Ok(None) => {}

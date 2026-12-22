@@ -58,7 +58,7 @@ pub fn sitio(t: Tamano) -> ((i32, i32), (i32, i32)) {
 }
 
 /// Dónde dejar una ventana ya abierta que cambia de tamaño.
-pub fn sitio_al_crecer(h: HWND, t: Tamano) -> ((i32, i32), (i32, i32)) {
+pub(crate) fn sitio_al_crecer(h: HWND, t: Tamano) -> ((i32, i32), (i32, i32)) {
     let mut r = RECT::default();
     unsafe { GetWindowRect(h, &mut r) };
     let (area, escala) = monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
