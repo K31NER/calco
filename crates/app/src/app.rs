@@ -1,0 +1,357 @@
+//! Calco entero: une el historial, la ventana, el atajo y el portapapeles.
+//!
+//! Todo ocurre en el hilo de la ventana. Los demás hilos (portapapeles, atajo, bandeja)
+//! solo mandan avisos con [`en_la_ventana`].
+
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    time::Duration,
+};
+
+use anyhow::{Context, Result};
+use calco_nucleo::{Ajustes, Apertura, Atajo, Historial, Nuevo, limpiar, limpiar_ahora};
+use slint::{
+    ComponentHandle, Timer, TimerMode,
+    winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
+};
+use windows_sys::{
+    Win32::Foundation::HWND,
+    Win32::UI::{
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos},
+    },
+    w,
+};
+
+use crate::{
+    atajo::{self, Vigia},
+    bandeja::{self, Orden},
+    pegar::{self, Destino, Resultado},
+    portapapeles::{self, Escucha},
+    sistema,
+    ui::{Acciones, Opciones, Principal},
+    ventana::{self, Vista},
+};
+
+/// Cuántos elementos enseña la lista. Para lo demás está el buscador.
+const LIMITE: usize = 200;
+const HORA: Duration = Duration::from_secs(60 * 60);
+
+thread_local! {
+    static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+}
+
+/// Ejecuta algo en el hilo de la ventana. Vuelve enseguida.
+pub fn en_la_ventana(f: impl FnOnce(&Rc<App>) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = APP.with_borrow(Clone::clone) {
+            f(&app);
+        }
+    });
+}
+
+pub struct App {
+    ui: Principal,
+    vista: Vista,
+    carpeta: PathBuf,
+    historial: RefCell<Historial>,
+    ajustes: RefCell<Ajustes>,
+    vigia: RefCell<Option<Vigia>>,
+    escucha: RefCell<Option<Escucha>>,
+    destino: Cell<Destino>,
+    visible: Cell<bool>,
+    /// Ya ha tenido el foco desde que se abrió: si lo pierde, se cierra.
+    con_foco: Cell<bool>,
+    /// Lo que hay que contar la próxima vez que se abra.
+    pendiente: RefCell<Option<String>>,
+}
+
+/// Arranca Calco y no vuelve hasta que se cierra.
+pub fn correr(carpeta: PathBuf) -> Result<()> {
+    let (historial, apertura) = Historial::abrir(&carpeta)?;
+    let ajustes = Ajustes::leer(&carpeta);
+    ventana::preparar_slint()?;
+    let ui = Principal::new()?;
+    sistema::quitar_entrada_directa();
+    let vista = Vista::nueva(&ui);
+    vista.poner_ajustes(&ajustes);
+    let app = Rc::new(App {
+        ui,
+        vista,
+        carpeta,
+        historial: RefCell::new(historial),
+        ajustes: RefCell::new(ajustes),
+        vigia: RefCell::default(),
+        escucha: RefCell::default(),
+        destino: Cell::default(),
+        visible: Cell::default(),
+        con_foco: Cell::default(),
+        pendiente: RefCell::default(),
+    });
+    if let Apertura::Recuperada { apartada } = apertura {
+        let nombre = apartada.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        app.contar(format!("El historial estaba dañado y se empezó uno nuevo. El anterior sigue en {nombre}"));
+    }
+    app.conectar();
+    APP.set(Some(app.clone()));
+
+    app.limpiar();
+    let cada_hora = Timer::default();
+    let a = app.clone();
+    cada_hora.start(TimerMode::Repeated, HORA, move || a.limpiar());
+    app.registrar(true);
+    let _icono = bandeja::poner(|orden| en_la_ventana(move |app| app.ordenar(orden)))?;
+    let elegido = app.ajustes.borrow().atajo;
+    match elegido {
+        Some(a) => {
+            if let Err(e) = app.poner_atajo(a) {
+                app.contar(format!("{e:#}"));
+            }
+        }
+        // La primera vez se pregunta.
+        None => en_la_ventana(|app| app.abrir()),
+    }
+    slint::run_event_loop_until_quit()?;
+    // Suelta los hilos y la base de datos antes de salir.
+    app.vigia.take();
+    app.escucha.take();
+    APP.take();
+    Ok(())
+}
+
+impl App {
+    fn conectar(self: &Rc<Self>) {
+        let ui = &self.ui;
+        // Cada acción recibe su propia referencia a la app.
+        macro_rules! con {
+            (|$app:ident $(, $p:ident)*| $e:expr) => {{
+                let $app = self.clone();
+                move |$($p),*| $e
+            }};
+        }
+        let acciones = ui.global::<Acciones>();
+        acciones.on_pegar(con!(|app, id| app.pegar(id.into())));
+        acciones.on_fijar(con!(|app, id| app.fijar(id.into())));
+        acciones.on_borrar(con!(|app, id| app.intentar(|a| a.historial.borrow_mut().borrar(id.into()))));
+        let opciones = ui.global::<Opciones>();
+        opciones.on_cambiar(con!(|app, clave, valor| app.cambiar(&clave, &valor)));
+        opciones.on_limpiar(con!(|app| app.limpiar_ahora()));
+        opciones.on_abrir_windows(|| unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                w!("open"),
+                w!("ms-settings:clipboard"),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        });
+        ui.on_buscar(con!(|app, _texto| {
+            app.ui.set_elegido(0);
+            app.refrescar();
+            app.ui.invoke_mostrar_elegido();
+        }));
+        ui.on_cerrar(con!(|app| app.cerrar()));
+        ui.window().on_winit_window_event(con!(|app, _ventana, evento| {
+            match evento {
+                WindowEvent::Focused(true) => app.con_foco.set(true),
+                WindowEvent::Focused(false) if app.visible.get() && app.con_foco.get() => {
+                    // Fuera de este aviso: aquí la ventana aún se está dibujando.
+                    en_la_ventana(|app| app.cerrar());
+                }
+                _ => {}
+            }
+            EventResult::Propagate
+        }));
+    }
+
+    fn ordenar(self: &Rc<Self>, orden: Orden) {
+        match orden {
+            Orden::Abrir => self.abrir(),
+            Orden::Pausar => {
+                let pausado = self.escucha.borrow().is_none();
+                self.registrar(pausado);
+            }
+            Orden::Salir => drop(slint::quit_event_loop()),
+        }
+    }
+
+    /// Registra, o deja de registrar, lo que se copia.
+    fn registrar(&self, si: bool) {
+        self.escucha.take();
+        if si {
+            match portapapeles::escuchar(|n| en_la_ventana(move |app| app.agregar(n))) {
+                Ok(e) => *self.escucha.borrow_mut() = Some(e),
+                Err(e) => self.contar(format!("{e:#}")),
+            }
+        }
+    }
+
+    fn agregar(&self, n: Nuevo) {
+        self.intentar(|a| a.historial.borrow_mut().agregar(n, sistema::ahora()).map(drop));
+    }
+
+    /// Hace algo con el historial, enseña cómo queda y, si falla, lo cuenta.
+    fn intentar(&self, f: impl FnOnce(&App) -> Result<()>) {
+        if let Err(e) = f(self) {
+            self.contar(format!("{e:#}"));
+        }
+        if self.visible.get() {
+            self.refrescar();
+        }
+    }
+
+    fn refrescar(&self) {
+        match self.historial.borrow().lista(&self.ui.get_busca(), LIMITE) {
+            Ok(l) => self.vista.poner(l, sistema::ahora()),
+            Err(e) => self.contar(format!("{e:#}")),
+        }
+    }
+
+    /// Enseña un aviso ahora o, si la ventana está cerrada, al abrirla.
+    fn contar(&self, t: String) {
+        if self.visible.get() {
+            self.ui.invoke_avisar(t.into());
+        } else {
+            *self.pendiente.borrow_mut() = Some(t);
+        }
+    }
+
+    /// Abre la ventana junto al cursor; si ya estaba abierta, la cierra.
+    pub fn abrir(self: &Rc<Self>) {
+        if self.visible.get() {
+            return self.cerrar();
+        }
+        self.destino.set(pegar::frente());
+        self.con_foco.set(false);
+        self.ui.set_busca("".into());
+        self.refrescar();
+        let ajustes = self.ajustes.borrow().clone();
+        let donde = sistema::sitio(ajustes.tamano);
+        let (x, y) = donde.0;
+        self.ui.window().set_position(slint::PhysicalPosition::new(x, y));
+        if let Err(e) = self.ui.show() {
+            eprintln!("calco: no se pudo abrir la ventana: {e}");
+            return;
+        }
+        self.visible.set(true);
+        // Por si el tema de Windows cambió mientras estaba cerrada.
+        self.vista.poner_ajustes(&ajustes);
+        self.vista.vestir(&ajustes);
+        self.ui.invoke_preparar();
+        self.ui.set_preguntar(ajustes.atajo.is_none());
+        if let Some(t) = self.pendiente.take() {
+            self.ui.invoke_avisar(t.into());
+        }
+        if let Some(h) = ventana::hwnd(&self.ui) {
+            // Al pasar a un monitor con otra escala, Windows puede haberla movido.
+            mover(h, donde);
+            pegar::ganar_permiso();
+            if !pegar::poner_delante(h) {
+                pegar::ganar_permiso();
+                pegar::poner_delante(h);
+            }
+        }
+    }
+
+    fn cerrar(&self) {
+        if self.visible.replace(false) {
+            let _ = self.ui.hide();
+        }
+    }
+
+    fn pegar(&self, id: i64) {
+        let copiado = self
+            .historial
+            .borrow()
+            .elemento(id)
+            .and_then(|e| portapapeles::escribir(&e.context("ese elemento ya no está")?));
+        if let Err(e) = copiado {
+            return self.contar(format!("{e:#}"));
+        }
+        // Al ceder el foco, la ventana no debe cerrarse sola: si no se pudo pegar, avisa.
+        self.con_foco.set(false);
+        match pegar::pegar_en(self.destino.get()) {
+            Resultado::Pegado => self.cerrar(),
+            Resultado::SoloCopiado => {
+                self.con_foco.set(true);
+                self.contar("Copiado. Aquí Windows no deja pegar a Calco: usa Ctrl + V".into());
+            }
+        }
+    }
+
+    fn fijar(&self, id: i64) {
+        self.intentar(|a| {
+            let fijado = a.historial.borrow().elemento(id)?.is_some_and(|e| e.fijado);
+            a.historial.borrow_mut().fijar(id, !fijado)
+        });
+        // Al fijarlo cambia de sitio: sigue siendo el elegido.
+        self.vista.elegir(id);
+        self.ui.invoke_mostrar_elegido();
+    }
+
+    fn cambiar(&self, clave: &str, valor: &str) {
+        let mut nuevos = self.ajustes.borrow().clone();
+        if !ventana::cambiar(&mut nuevos, clave, valor) {
+            return;
+        }
+        if clave == "atajo"
+            && let Some(a) = nuevos.atajo
+            && let Err(e) = self.poner_atajo(a)
+        {
+            self.ui.set_preguntar(self.ajustes.borrow().atajo.is_none());
+            return self.contar(format!("{e:#}"));
+        }
+        self.ajustes.replace(nuevos.clone());
+        self.guardar_ajustes();
+        self.vista.poner_ajustes(&nuevos);
+        self.vista.vestir(&nuevos);
+        if clave == "tamano"
+            && let Some(h) = ventana::hwnd(&self.ui)
+        {
+            mover(h, sistema::sitio_al_crecer(h, nuevos.tamano));
+        }
+    }
+
+    /// Cambia el atajo. Si el nuevo falla, deja puesto el que había.
+    fn poner_atajo(&self, a: Atajo) -> Result<()> {
+        let avisar = || en_la_ventana(|app| app.abrir());
+        let nuevo = atajo::vigilar(a, avisar)?;
+        *self.vigia.borrow_mut() = Some(nuevo);
+        Ok(())
+    }
+
+    fn guardar_ajustes(&self) {
+        if let Err(e) = self.ajustes.borrow().guardar(&self.carpeta) {
+            self.contar(format!("{e:#}"));
+        }
+    }
+
+    fn limpiar(&self) {
+        self.intentar(|a| {
+            let mut ajustes = a.ajustes.borrow().clone();
+            let hecho = limpiar(&mut a.historial.borrow_mut(), &mut ajustes, sistema::ahora(), sistema::sesion());
+            if hecho.is_ok() && ajustes != a.ajustes.replace(ajustes.clone()) {
+                a.guardar_ajustes();
+            }
+            hecho.map(drop)
+        });
+    }
+
+    fn limpiar_ahora(&self) {
+        let hecho = limpiar_ahora(&mut self.historial.borrow_mut(), &self.ajustes.borrow(), sistema::ahora());
+        self.refrescar();
+        self.contar(match hecho {
+            Ok(0) => "No había nada que limpiar".into(),
+            Ok(1) => "Se borró 1 elemento".into(),
+            Ok(n) => format!("Se borraron {n} elementos"),
+            Err(e) => format!("{e:#}"),
+        });
+    }
+}
+
+fn mover(h: HWND, ((x, y), (ancho, alto)): ((i32, i32), (i32, i32))) {
+    unsafe { SetWindowPos(h, std::ptr::null_mut(), x, y, ancho, alto, SWP_NOZORDER | SWP_NOACTIVATE) };
+}

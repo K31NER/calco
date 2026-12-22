@@ -1,0 +1,172 @@
+//! Preguntas a Windows: dónde está el cursor, qué hora es, cuándo empezó la sesión.
+
+use std::{ptr::null_mut, time::SystemTime};
+
+use calco_nucleo::Tamano;
+use windows_sys::Win32::{
+    Foundation::{HWND, POINT, RECT},
+    Graphics::Gdi::*,
+    System::RemoteDesktop::*,
+    UI::{
+        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices},
+        WindowsAndMessaging::{GetCursorPos, GetWindowRect},
+    },
+};
+
+use crate::ventana::lados;
+
+/// Distancia de la ventana al cursor, en píxeles.
+const SEPARACION: i32 = 8;
+
+/// La parte de un monitor que no tapa la barra de tareas, en píxeles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub izq: i32,
+    pub arr: i32,
+    pub der: i32,
+    pub aba: i32,
+}
+
+/// Lo más cerca posible de donde está, sin salirse del área.
+pub(crate) fn encajar((x, y): (i32, i32), (ancho, alto): (i32, i32), a: Area) -> (i32, i32) {
+    (x.min(a.der - ancho).max(a.izq), y.min(a.aba - alto).max(a.arr))
+}
+
+/// Junto al cursor y entera dentro del área.
+pub(crate) fn colocar(cursor: (i32, i32), medida: (i32, i32), a: Area) -> (i32, i32) {
+    let eje = |cursor: i32, medida: i32, desde: i32, hasta: i32| {
+        let despues = cursor + SEPARACION;
+        let sitio = if despues + medida <= hasta { despues } else { cursor - SEPARACION - medida };
+        sitio.max(desde)
+    };
+    encajar((eje(cursor.0, medida.0, a.izq, a.der), eje(cursor.1, medida.1, a.arr, a.aba)), medida, a)
+}
+
+pub(crate) fn en_pixeles(t: Tamano, escala: f32) -> (i32, i32) {
+    let (ancho, alto) = lados(t);
+    ((ancho * escala).round() as i32, (alto * escala).round() as i32)
+}
+
+/// Posición y medida de la ventana, en píxeles, en el monitor donde está el cursor.
+pub fn sitio(t: Tamano) -> ((i32, i32), (i32, i32)) {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe { GetCursorPos(&mut p) };
+    let (area, escala) = monitor(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) });
+    let medida = en_pixeles(t, escala);
+    (colocar((p.x, p.y), medida, area), medida)
+}
+
+/// Dónde dejar una ventana ya abierta que cambia de tamaño.
+pub fn sitio_al_crecer(h: HWND, t: Tamano) -> ((i32, i32), (i32, i32)) {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) };
+    let (area, escala) = monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
+    let medida = en_pixeles(t, escala);
+    (encajar((r.left, r.top), medida, area), medida)
+}
+
+/// El área libre de un monitor y su escala.
+fn monitor(m: HMONITOR) -> (Area, f32) {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (mut ppp, mut _y) = (96, 96);
+    unsafe {
+        GetMonitorInfoW(m, &mut info);
+        GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut ppp, &mut _y);
+    }
+    let r = info.rcWork;
+    (Area { izq: r.left, arr: r.top, der: r.right, aba: r.bottom }, ppp as f32 / 96.0)
+}
+
+/// winit se apunta a la entrada directa del teclado, y Windows no llama a los ganchos de un
+/// programa que lo haga mientras está al frente: Win + V abriría el portapapeles de Windows
+/// encima de Calco. Aquí no se usa, así que se quita. Con el bucle de eventos ya creado.
+pub fn quitar_entrada_directa() {
+    const GENERICO: u16 = 1;
+    const RATON: u16 = 2;
+    const TECLADO: u16 = 6;
+    let quitar =
+        |uso| RAWINPUTDEVICE { usUsagePage: GENERICO, usUsage: uso, dwFlags: RIDEV_REMOVE, hwndTarget: null_mut() };
+    let d = [quitar(TECLADO), quitar(RATON)];
+    unsafe { RegisterRawInputDevices(d.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32) };
+}
+
+/// Milisegundos desde 1970.
+pub fn ahora() -> i64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Cuándo se inició la sesión de Windows; 0 si no se sabe. El tiempo desde el arranque no
+/// sirve: con el inicio rápido, apagar no lo pone a cero.
+pub fn sesion() -> i64 {
+    unsafe {
+        let (mut p, mut n) = (null_mut(), 0);
+        let bien = WTSQuerySessionInformationW(null_mut(), WTS_CURRENT_SESSION, WTSSessionInfo, &mut p, &mut n);
+        if bien == 0 || p.is_null() {
+            return 0;
+        }
+        let s = if n as usize >= size_of::<WTSINFOW>() { (*p.cast::<WTSINFOW>()).LogonTime } else { 0 };
+        WTSFreeMemory(p.cast());
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calco_nucleo::Tamano;
+
+    const AREA: Area = Area { izq: 0, arr: 0, der: 1920, aba: 1040 };
+    const M: (i32, i32) = (364, 500);
+
+    fn dentro((x, y): (i32, i32), a: Area) -> bool {
+        x >= a.izq && y >= a.arr && x + M.0 <= a.der && y + M.1 <= a.aba
+    }
+
+    #[test]
+    fn junto_al_cursor() {
+        assert_eq!(colocar((900, 300), M, AREA), (908, 308));
+    }
+
+    #[test]
+    fn en_las_esquinas_queda_entera() {
+        for c in [(0, 0), (1919, 0), (0, 1039), (1919, 1079)] {
+            assert!(dentro(colocar(c, M, AREA), AREA), "{c:?}");
+        }
+        // Si no cabe a la derecha, sale a la izquierda del cursor, sin taparlo.
+        assert_eq!(colocar((1900, 300), M, AREA), (1900 - 8 - 364, 308));
+    }
+
+    #[test]
+    fn con_un_monitor_a_la_izquierda() {
+        let a = Area { izq: -2560, arr: -200, der: 0, aba: 1200 };
+        for c in [(-2560, -200), (-1, 1199), (-1200, 500)] {
+            assert!(dentro(colocar(c, M, a), a), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn si_no_cabe_manda_la_esquina_de_arriba() {
+        let a = Area { izq: 0, arr: 0, der: 300, aba: 400 };
+        assert_eq!(colocar((100, 100), M, a), (0, 0));
+    }
+
+    #[test]
+    fn al_crecer_no_se_sale() {
+        assert_eq!(encajar((1600, 600), M, AREA), (1920 - 364, 1040 - 500));
+        assert_eq!(encajar((100, 100), M, AREA), (100, 100));
+    }
+
+    #[test]
+    fn la_escala_cambia_la_medida() {
+        assert_eq!(en_pixeles(Tamano::M, 1.0), (364, 500));
+        assert_eq!(en_pixeles(Tamano::M, 1.5), (546, 750));
+    }
+
+    #[test]
+    fn windows_dice_cuando_empezo_la_sesion() {
+        let s = sesion();
+        assert!(s > 0);
+        assert_eq!(s, sesion());
+    }
+}

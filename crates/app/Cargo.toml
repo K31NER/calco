@@ -10,6 +10,7 @@ name = "calco_app"
 anyhow = "1"
 calco-nucleo = { path = "../nucleo" }
 raw-window-handle = "0.6"
+tray-icon = { version = "0.28", default-features = false }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 
@@ -25,16 +26,20 @@ features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
     "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
 
 [build-dependencies]
 slint-build = "1.19"
+winresource = "0.1"
 
 [dev-dependencies]
 serial_test = "4"

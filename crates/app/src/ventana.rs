@@ -182,6 +182,13 @@ impl Vista {
         self.colocar();
     }
 
+    /// Elige un elemento por su id, si se ve.
+    pub fn elegir(&self, id: i64) {
+        if let (Some(ui), Some(i)) = (self.ui.upgrade(), self.filas.borrow().iter().position(|f| f.id == id)) {
+            ui.set_elegido(i as i32);
+        }
+    }
+
     fn colocar(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let (filas, a) = (self.filas.borrow(), self.ajustes.borrow());
