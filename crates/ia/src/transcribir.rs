@@ -170,10 +170,10 @@ impl Cohere {
             let mejor = ultimo.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(3, |m| m.0) as u32;
             for (n, v) in &mut memoria {
                 // Lo oído solo se calcula la primera vez; luego puede venir vacío.
-                if let Some(nuevo) = o.remove(format!("present.{n}")) {
-                    if !n.contains("encoder") || dicho.is_empty() {
-                        *v = nuevo;
-                    }
+                if let Some(nuevo) = o.remove(format!("present.{n}"))
+                    && (!n.contains("encoder") || dicho.is_empty())
+                {
+                    *v = nuevo;
                 }
             }
             if mejor == 3 {
@@ -231,7 +231,7 @@ impl Mel {
         let cuadros = x.len() / Mel::PASO + 1;
         let utiles = x.len() / Mel::PASO;
         let mut v = vec![0.0f32; cuadros * Mel::BANDAS];
-        for (t, fila) in v.chunks_exact_mut(Mel::BANDAS).enumerate().take(utiles) {
+        for (t, fila) in v.as_chunks_mut::<{ Mel::BANDAS }>().0.iter_mut().enumerate().take(utiles) {
             let desde = (t * Mel::PASO) as isize - (Mel::N / 2) as isize;
             let mut re: [f64; Mel::N] = std::array::from_fn(|i| y(desde + i as isize) * self.ventana[i]);
             let mut im = [0.0; Mel::N];

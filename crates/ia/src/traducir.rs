@@ -132,10 +132,11 @@ fn devolver_final(hecho: &str, original: &str, fin: &str, a: &str) -> String {
     }
     // La primera letra, como estaba.
     let primera = |t: &str| t.char_indices().find(|c| c.1.is_alphabetic());
-    if let (Some((_, o)), Some((i, c))) = (primera(original), primera(&s)) {
-        if o.is_uppercase() && c.is_lowercase() {
-            s.replace_range(i..i + c.len_utf8(), &c.to_uppercase().to_string());
-        }
+    if let (Some((_, o)), Some((i, c))) = (primera(original), primera(&s))
+        && o.is_uppercase()
+        && c.is_lowercase()
+    {
+        s.replace_range(i..i + c.len_utf8(), &c.to_uppercase().to_string());
     }
     s
 }

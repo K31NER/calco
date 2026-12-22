@@ -55,9 +55,11 @@ fn descifrar(ruta: &Path) -> Result<(Vec<f32>, usize)> {
                 let (mut p, mut n) = (std::ptr::null_mut(), 0);
                 b.Lock(&mut p, None, Some(&mut n))?;
                 let bytes = std::slice::from_raw_parts(p, n as usize);
-                let x = |c: &[u8]| f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                let x = |c: &[u8; 4]| f32::from_le_bytes(*c);
                 v.extend(
-                    bytes.chunks_exact(4 * canales).map(|f| f.chunks_exact(4).map(x).sum::<f32>() / canales as f32),
+                    bytes
+                        .chunks_exact(4 * canales)
+                        .map(|f| f.as_chunks::<4>().0.iter().map(x).sum::<f32>() / canales as f32),
                 );
                 b.Unlock()?;
             }
@@ -79,7 +81,7 @@ fn a_16k(x: &[f32], hz: usize) -> Vec<f32> {
     let alcance = (16.0 / corte).ceil() as isize;
     let n = (x.len() as f64 / paso) as usize;
     // Las posiciones se repiten cada HZ/mcd muestras: basta calcular esos filtros una vez.
-    let mcd = (1..=hz.min(HZ)).rev().find(|d| hz % d == 0 && HZ % d == 0).unwrap_or(1);
+    let mcd = (1..=hz.min(HZ)).rev().find(|d| hz.is_multiple_of(*d) && HZ.is_multiple_of(*d)).unwrap_or(1);
     let fases = HZ / mcd;
     let filtro: Vec<Vec<f32>> = (0..fases.min(n.max(1)))
         .map(|f| {
