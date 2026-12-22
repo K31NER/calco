@@ -491,7 +491,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "calco"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "calco-nucleo",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "calco-ia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "calco-nucleo",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "calco-nucleo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "image",

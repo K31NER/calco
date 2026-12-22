@@ -60,22 +60,26 @@ pub fn traer(url: &str, carpeta: &Path, tope: u64, avance: &mut dyn FnMut(f32)) 
         reconocer(&inicio).context("Esa dirección no lleva a una imagen ni a un audio que Calco sepa abrir")?;
     f.seek(SeekFrom::Start(0))?;
 
+    let (ruta, mut a) = sin_pisar(carpeta, &nombre(url), extension)?;
+    if let Err(e) = std::io::copy(&mut f, &mut a) {
+        drop(a);
+        let _ = fs::remove_file(&ruta);
+        return Err(e).context("No se pudo guardar. ¿Hay espacio en el disco?");
+    }
+    Ok(ruta)
+}
+
+/// Un archivo nuevo en la carpeta. Si el nombre está cogido, con un número detrás.
+pub fn sin_pisar(carpeta: &Path, nombre: &str, extension: &str) -> Result<(PathBuf, File)> {
     fs::create_dir_all(carpeta).with_context(|| format!("No se pudo crear {}", carpeta.display()))?;
-    let nombre = nombre(url);
     for i in 1.. {
         let ruta =
             carpeta.join(if i == 1 { format!("{nombre}.{extension}") } else { format!("{nombre} ({i}).{extension}") });
-        let mut a = match File::create_new(&ruta) {
-            Ok(a) => a,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+        match File::create_new(&ruta) {
+            Ok(a) => return Ok((ruta, a)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e).with_context(|| format!("No se pudo guardar en {}", carpeta.display())),
-        };
-        if let Err(e) = std::io::copy(&mut f, &mut a) {
-            drop(a);
-            let _ = fs::remove_file(&ruta);
-            return Err(e).context("No se pudo guardar. ¿Hay espacio en el disco?");
         }
-        return Ok(ruta);
     }
     unreachable!()
 }

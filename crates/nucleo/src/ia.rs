@@ -39,6 +39,11 @@ pub enum Peticion {
         texto: String,
         con: Voz,
     },
+    /// Deja `<nombre>.png` en la carpeta, sin el fondo. La imagen va detrás. Responde con la ruta.
+    QuitarFondo {
+        carpeta: PathBuf,
+        nombre: String,
+    },
     Bajar {
         paquetes: Vec<Paquete>,
     },
@@ -66,6 +71,7 @@ impl Peticion {
             Peticion::Traducir { .. } => &[Motor, Versor],
             Peticion::Escuchar { con: Voz::Windows, .. } | Peticion::Reproducir { .. } | Peticion::Traer { .. } => &[],
             Peticion::Escuchar { con: Voz::Supertonic, .. } => &[Motor, Supertonic],
+            Peticion::QuitarFondo { .. } => &[Motor, Fondo],
             Peticion::Bajar { paquetes } => paquetes,
         }
     }
@@ -124,6 +130,7 @@ pub enum Paquete {
     Versor,
     Cohere,
     Supertonic,
+    Fondo,
 }
 
 /// Un archivo de un modelo. La revisión es fija y se comprueba la huella.
@@ -180,6 +187,7 @@ impl Paquete {
             Paquete::Versor => "VersorMT-EU10",
             Paquete::Cohere => "Cohere Transcribe 2.0 Nano",
             Paquete::Supertonic => "Supertonic 3",
+            Paquete::Fondo => "U-2-Netp",
         }
     }
 
@@ -191,6 +199,7 @@ impl Paquete {
             Paquete::Versor => "versormt",
             Paquete::Cohere => "cohere",
             Paquete::Supertonic => "supertonic",
+            Paquete::Fondo => "fondo",
         })
     }
 
@@ -242,7 +251,7 @@ mod tests {
     #[test]
     fn la_tabla_de_modelos_esta_completa() {
         use Paquete::*;
-        for p in [Motor, Ocria, Whistle, Versor, Cohere, Supertonic] {
+        for p in [Motor, Ocria, Whistle, Versor, Cohere, Supertonic, Fondo] {
             assert!(p.archivos().count() > 0);
             for a in tabla::de(p) {
                 let huellas = [Some(a.sha256), a.en_zip.map(|z| z.2)];

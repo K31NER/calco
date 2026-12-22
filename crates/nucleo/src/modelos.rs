@@ -10,6 +10,7 @@ pub fn de(p: Paquete) -> &'static [Archivo] {
         Paquete::Versor => VERSOR,
         Paquete::Cohere => COHERE,
         Paquete::Supertonic => SUPERTONIC,
+        Paquete::Fondo => FONDO,
     }
 }
 
@@ -77,4 +78,9 @@ const SUPERTONIC: &[Archivo] = &[
     Archivo { nombre: "unicode_indexer.json", url: "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/unicode_indexer.json", bytes: 277676, sha256: "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f", en_zip: None, local: &[".cache/huggingface/hub/models--Supertone--supertonic-3/snapshots/*/onnx/unicode_indexer.json", ".cache/supertonic3/onnx/unicode_indexer.json"], vnni: None },
     Archivo { nombre: "F1.json", url: "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F1.json", bytes: 292046, sha256: "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2", en_zip: None, local: &[".cache/huggingface/hub/models--Supertone--supertonic-3/snapshots/*/voice_styles/F1.json", ".cache/supertonic3/voice_styles/F1.json"], vnni: None },
     Archivo { nombre: "LICENSE", url: "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE", bytes: 15007, sha256: "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f", en_zip: None, local: &[".cache/huggingface/hub/models--Supertone--supertonic-3/snapshots/*/LICENSE", ".cache/supertonic3/LICENSE"], vnni: None },
+];
+
+#[rustfmt::skip]
+const FONDO: &[Archivo] = &[
+    Archivo { nombre: "u2netp.onnx", url: "https://huggingface.co/BritishWerewolf/U-2-Netp/resolve/7112208dbac3a3642496c8d54e2f0f9bb3dc1dc8/onnx/model.onnx", bytes: 4574861, sha256: "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8", en_zip: None, local: &[".u2net/u2netp.onnx"], vnni: None },
 ];

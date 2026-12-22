@@ -22,7 +22,7 @@ use slint::ComponentHandle;
 
 use super::{App, carpetas::suelto, en_la_ventana, recibir};
 use crate::{
-    conversor::{self, Conversion, Entrada, SIN_FONDO},
+    conversor::{self, Conversion, Entrada},
     ia::Ia,
     portapapeles, sistema,
     ui::{Acciones, Ayuda, Opciones},
@@ -52,6 +52,9 @@ const RESULTADO: i32 = 2;
 const DESCARGA: i32 = 3;
 const FORMATOS: i32 = 4;
 const FALLO: i32 = 5;
+
+/// En la hoja de convertir va junto a los formatos, pero lo hace la IA.
+const SIN_FONDO: &str = "sin fondo";
 
 /// Lo que se enseña de un resultado muy largo; al copiarlo o guardarlo va entero.
 const A_LA_VISTA: usize = 20_000;
@@ -163,6 +166,14 @@ fn trabajo(que: &str, e: &Elemento, a: &Ajustes, salida: &Path) -> Result<Trabaj
                 if en_la_web(&e.texto) == Some(Medio::Audio) { "Trayendo el audio" } else { "Trayendo la imagen" };
             (String::new(), "Traer", que, p)
         }
+        "fondo" => {
+            let nombre = match e.rutas.first().and_then(|r| r.file_stem()) {
+                Some(n) => format!("{} sin fondo", n.to_string_lossy()),
+                None => format!("Imagen {} sin fondo", sistema::fecha()),
+            };
+            let p = Peticion::QuitarFondo { carpeta: salida.into(), nombre };
+            (String::new(), "Sin fondo", "Quitando el fondo", p)
+        }
         "traducir" => ("traducir".into(), "Traducción", "Traduciendo", Peticion::Traducir { texto: texto() }),
         "escuchar" => {
             let p = Peticion::Escuchar { texto: texto(), con: a.voz };
@@ -176,10 +187,25 @@ fn trabajo(que: &str, e: &Elemento, a: &Ajustes, salida: &Path) -> Result<Trabaj
         _ => anyhow::bail!("Calco no sabe hacer eso"),
     };
     let adjunto = match (&peticion, e.imagen.as_ref().or(e.rutas.first())) {
-        (Peticion::SacarTexto, Some(r)) => std::fs::read(r).context("la imagen ya no está")?,
+        (Peticion::SacarTexto | Peticion::QuitarFondo { .. }, Some(r)) => {
+            std::fs::read(r).context("la imagen ya no está")?
+        }
         _ => Vec::new(),
     };
     Ok(Trabajo { elemento: e.id, clave, titulo, haciendo, peticion, adjunto })
+}
+
+/// La carpeta elegida; si ya no está, la de Calco, y si esa no se puede usar, el Escritorio.
+fn donde_guardar(s: &Salida, calco: &Path, escritorio: Option<PathBuf>) -> Result<PathBuf> {
+    match (s, &escritorio) {
+        (Salida::Carpeta(c), _) if c.is_dir() => return Ok(c.clone()),
+        (Salida::Escritorio, Some(e)) if e.is_dir() => return Ok(e.clone()),
+        _ => {}
+    }
+    if std::fs::create_dir_all(calco).is_ok() {
+        return Ok(calco.into());
+    }
+    escritorio.filter(|e| e.is_dir()).context("No hay dónde guardar: ni la carpeta de Calco ni el Escritorio están")
 }
 
 /// Cuándo cambió un archivo por última vez. Si cambia, lo que se sacó de él ya no vale.
@@ -291,12 +317,17 @@ impl App {
         });
     }
 
+    /// Dónde se guarda ahora. Si la carpeta elegida ya no está, se vuelve a elegir Calco.
     fn salida(&self) -> Result<PathBuf> {
-        Ok(match &self.ajustes.borrow().salida {
-            Salida::Calco => self.ayudas.convertidos.clone(),
-            Salida::Escritorio => sistema::escritorio().context("Windows no dice dónde está el Escritorio")?,
-            Salida::Carpeta(c) => c.clone(),
-        })
+        let elegida = self.ajustes.borrow().salida.clone();
+        if let Salida::Carpeta(c) = &elegida
+            && !c.is_dir()
+        {
+            self.cambiar("salida", "calco");
+            let nombre = c.file_name().unwrap_or(c.as_os_str()).to_string_lossy();
+            self.contar(format!("La carpeta «{nombre}» ya no está: ahora se guarda en Calco"));
+        }
+        donde_guardar(&elegida, &self.ayudas.convertidos, sistema::escritorio())
     }
 
     pub(super) fn buscar_filee(&self) {
@@ -334,7 +365,12 @@ impl App {
                 self.elegir_formato(e);
                 return Ok(());
             }
-            let t = trabajo(que, &e, &self.ajustes.borrow(), &self.ayudas.convertidos)?;
+            let salida = match que {
+                "fondo" => self.salida()?,
+                "traer" => donde_guardar(&Salida::Calco, &self.ayudas.convertidos, sistema::escritorio())?,
+                _ => PathBuf::new(),
+            };
+            let t = trabajo(que, &e, &self.ajustes.borrow(), &salida)?;
             let ya = self.historial.borrow().resultado(id, &t.clave)?;
             match ya {
                 Some(ya) => self.ensenar(t.titulo, suelto(ya), ""),
@@ -398,6 +434,9 @@ impl App {
                 self.quitar_ayuda();
                 recibir(Ok(Nuevo::Archivos(vec![x.into()])), true);
             }
+            (Estado::Pensando(t), Respuesta::Texto(x)) if matches!(t.peticion, Peticion::QuitarFondo { .. }) => {
+                self.entregar(t.titulo, vec![x.into()], "png");
+            }
             (Estado::Pensando(t), Respuesta::Texto(x)) => {
                 if x.trim().is_empty() {
                     return self.poner_hoja_de_fallo("No se encontró ningún texto.", Estado::Fallo(t));
@@ -417,6 +456,8 @@ impl App {
     }
 
     fn elegir_formato(&self, e: Elemento) {
+        // Que se vea dónde se va a guardar de verdad.
+        let _ = self.salida();
         let que = match &e.rutas[..] {
             [r, ..] => r.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             _ => String::new(),
@@ -471,6 +512,9 @@ impl App {
 
     fn convertir(&self, a: &str) {
         let Estado::EligeFormato(e) = self.ayudas.estado.take() else { return };
+        if a == SIN_FONDO {
+            return self.hacer(e.id, "fondo");
+        }
         let Some(filee) = self.ayudas.filee.borrow().clone() else { return };
         let n = self.ayudas.nuevo_turno();
         let formato = a.to_owned();
@@ -479,11 +523,7 @@ impl App {
             .and_then(|(en, _)| Conversion::empezar(filee, en, a.into(), self.salida()?, avisar));
         match empezada {
             Ok(c) => {
-                let haciendo = match a {
-                    SIN_FONDO => "Quitando el fondo".into(),
-                    _ => format!("Convirtiendo a {}", a.to_uppercase()),
-                };
-                self.poner_hoja(TRABAJANDO, &haciendo, "");
+                self.poner_hoja(TRABAJANDO, &format!("Convirtiendo a {}", a.to_uppercase()), "");
                 self.ayudas.estado.replace(Estado::Convirtiendo { de: e, _en_marcha: c });
             }
             Err(x) => self.poner_hoja_de_fallo(&format!("{x:#}"), Estado::FalloAlConvertir(e)),
@@ -496,32 +536,31 @@ impl App {
         }
         let Estado::Convirtiendo { de, .. } = self.ayudas.estado.take() else { return };
         match r {
-            Ok(rutas) => {
-                let e = convertido(rutas, a);
-                // Con la ventana cerrada, puede haber algo más nuevo en el portapapeles.
-                let copiado = self.visible.get() && portapapeles::escribir(&e).is_ok();
-                let salida = self.ajustes.borrow().salida.clone();
-                let donde = match &salida {
-                    Salida::Calco => "Está en tu lista y en la carpeta Calco de Descargas.".into(),
-                    Salida::Escritorio => "Está en el Escritorio.".into(),
-                    Salida::Carpeta(c) => format!("Está en {}.", c.display()),
-                };
-                if salida == Salida::Calco {
-                    let n = if e.rutas.is_empty() {
-                        Nuevo::Texto(e.texto.clone())
-                    } else {
-                        Nuevo::Archivos(e.rutas.clone())
-                    };
-                    recibir(Ok(n), true);
-                }
-                self.ensenar(
-                    if a == SIN_FONDO { "Sin fondo" } else { "Convertido" },
-                    e,
-                    &if copiado { format!("Ya está copiado. {donde}") } else { donde },
-                );
-            }
+            Ok(rutas) => self.entregar("Convertido", rutas, a),
             Err(e) => self.poner_hoja_de_fallo(&format!("{e:#}"), Estado::FalloAlConvertir(de)),
         }
+    }
+
+    /// Enseña unos archivos recién hechos, los deja copiados y, si toca, en la lista.
+    fn entregar(&self, titulo: &str, rutas: Vec<PathBuf>, a: &str) {
+        let carpeta = rutas.first().and_then(|r| r.parent()).map(Path::to_owned).unwrap_or_default();
+        let e = convertido(rutas, a);
+        // Con la ventana cerrada, puede haber algo más nuevo en el portapapeles.
+        let copiado = self.visible.get() && portapapeles::escribir(&e).is_ok();
+        let en_la_lista = self.ajustes.borrow().salida == Salida::Calco;
+        let donde = if carpeta == self.ayudas.convertidos {
+            "en la carpeta Calco de Descargas".into()
+        } else if Some(&carpeta) == sistema::escritorio().as_ref() {
+            "en el Escritorio".into()
+        } else {
+            format!("en {}", carpeta.display())
+        };
+        let donde = format!("Está {}{donde}.", if en_la_lista { "en tu lista y " } else { "" });
+        if en_la_lista {
+            let n = if e.rutas.is_empty() { Nuevo::Texto(e.texto.clone()) } else { Nuevo::Archivos(e.rutas.clone()) };
+            recibir(Ok(n), true);
+        }
+        self.ensenar(titulo, e, &if copiado { format!("Ya está copiado. {donde}") } else { donde });
     }
 
     fn ensenar(&self, titulo: &str, e: Elemento, detalle: &str) {
@@ -658,8 +697,32 @@ mod tests {
         let t = trabajo("texto", &e, &a, d.path()).unwrap();
         assert_eq!((&t.adjunto[..], t.clave.starts_with("texto ")), (&b"jpg"[..], true));
 
+        let t = trabajo("fondo", &e, &a, d.path()).unwrap();
+        assert_eq!(t.peticion, Peticion::QuitarFondo { carpeta: d.path().into(), nombre: "x sin fondo".into() });
+        assert_eq!((&t.adjunto[..], t.clave.as_str()), (&b"jpg"[..], ""));
+
         let t = trabajo("traer", &suelto("https://a.com/a.mp3".into()), &a, d.path()).unwrap();
         assert_eq!(t.peticion, Peticion::Traer { url: "https://a.com/a.mp3".into(), carpeta: d.path().into() });
+    }
+
+    #[test]
+    fn si_la_carpeta_no_esta_se_guarda_en_calco_o_en_el_escritorio() {
+        let d = TempDir::new().unwrap();
+        let (calco, mia, mesa) = (d.path().join("Calco"), d.path().join("mía"), d.path().join("mesa"));
+        fs::create_dir(&mia).unwrap();
+        fs::create_dir(&mesa).unwrap();
+        let donde = |s: &Salida, c: &Path| donde_guardar(s, c, Some(mesa.clone())).unwrap();
+        let elegida = Salida::Carpeta(mia.clone());
+        assert_eq!((donde(&elegida, &calco), donde(&Salida::Escritorio, &calco)), (mia.clone(), mesa.clone()));
+        fs::remove_dir(&mia).unwrap();
+        assert_eq!(donde(&elegida, &calco), calco);
+        assert!(calco.is_dir() && !mia.exists());
+        assert_eq!(donde_guardar(&Salida::Escritorio, &calco, None).unwrap(), calco);
+        // Donde iría la de Calco hay un archivo.
+        fs::remove_dir(&calco).unwrap();
+        fs::write(&calco, "x").unwrap();
+        assert_eq!((donde(&elegida, &calco), donde(&Salida::Calco, &calco)), (mesa.clone(), mesa.clone()));
+        assert!(donde_guardar(&Salida::Calco, &calco, None).is_err());
     }
 
     #[test]

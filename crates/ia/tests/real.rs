@@ -62,7 +62,7 @@ impl Ia {
 #[ignore = "descarga modelos"]
 fn a_bajar() {
     use Paquete::*;
-    let paquetes = vec![Motor, Ocria, Whistle, Versor, Supertonic];
+    let paquetes = vec![Motor, Ocria, Whistle, Versor, Supertonic, Fondo];
     assert_eq!(Ia::abrir().pedir(Peticion::Bajar { paquetes: paquetes.clone() }, &[]), Respuesta::Hecho);
     assert!(paquetes.iter().all(|p| p.faltan(&carpeta("CALCO_MODELOS")).is_empty()));
 }
@@ -76,6 +76,31 @@ fn saca_texto() {
         assert!(ia.texto(Peticion::SacarTexto, &png).to_lowercase().contains("docker compose up"));
     }
     assert!(matches!(ia.pedir(Peticion::SacarTexto, b"no soy png"), Respuesta::Fallo(_)));
+}
+
+/// Además necesita `gato.jpg` y `logo.jpg` en las muestras.
+#[test]
+#[ignore = "necesita los modelos"]
+fn quita_el_fondo() {
+    let (d, m) = (tempfile::TempDir::new().unwrap(), carpeta("CALCO_MUESTRAS"));
+    let mut ia = Ia::abrir();
+    let mut sin = |n: &str| {
+        let p = Peticion::QuitarFondo { carpeta: d.path().join("nueva"), nombre: "sin fondo".into() };
+        let r = PathBuf::from(ia.texto(p, &std::fs::read(m.join(n)).unwrap()));
+        if let Some(a) = std::env::var_os("CALCO_SALIDA") {
+            std::fs::copy(&r, PathBuf::from(a).join(n).with_extension("png")).unwrap();
+        }
+        (image::open(&r).unwrap().into_rgba8(), r)
+    };
+    let (gato, r) = sin("gato.jpg");
+    let en = |i: &image::RgbaImage, x: f32, y: f32| {
+        i.get_pixel((i.width() as f32 * x) as u32, (i.height() as f32 * y) as u32).0[3]
+    };
+    assert!(en(&gato, 0.5, 0.5) > 240 && en(&gato, 0.95, 0.9) < 15);
+    let (logo, otra) = sin("logo.jpg");
+    assert!(en(&logo, 0.12, 0.5) > 240 && en(&logo, 0.02, 0.02) == 0 && r != otra);
+    let p = Peticion::QuitarFondo { carpeta: d.path().into(), nombre: "x".into() };
+    assert!(matches!(ia.pedir(p, &std::fs::read(&r).unwrap()), Respuesta::Fallo(e) if e.contains("transparente")));
 }
 
 #[test]

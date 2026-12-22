@@ -97,6 +97,9 @@ pub fn acciones(e: &Elemento, convertibles: &HashSet<String>) -> Vec<(&'static s
     };
     if convierte {
         v.push(("convertir", "Convertir"));
+    } else if e.miniatura.is_some() {
+        // Con Filee está entre los formatos; no lo necesita.
+        v.push(("fondo", "Quitar fondo"));
     }
     v
 }
@@ -553,7 +556,7 @@ mod tests {
             medidas: Some((9, 8)),
             ..elemento(Tipo::Archivo, "a.png")
         };
-        assert_eq!(acciones(&foto, &HashSet::new()), [("texto", "Sacar texto")]);
+        assert_eq!(acciones(&foto, &HashSet::new()), [("texto", "Sacar texto"), ("fondo", "Quitar fondo")]);
         assert_eq!((fila(&foto, 0).texto, fila(&foto, 0).detalle), ("a.png".into(), "9 × 8, Ahora".into()));
         let enlace = |u: &str| acciones(&elemento(Tipo::Enlace, u), &HashSet::new());
         assert_eq!(enlace("https://a.com/a.jpg"), [("traer", "Traer imagen")]);

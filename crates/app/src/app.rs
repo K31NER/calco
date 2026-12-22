@@ -250,8 +250,12 @@ impl App {
                 let pausado = self.escucha.borrow().is_none();
                 self.registrar(pausado);
             }
-            Orden::Salir => drop(slint::quit_event_loop()),
+            Orden::Salir => self.salir(),
         }
+    }
+
+    pub fn salir(&self) {
+        let _ = slint::quit_event_loop();
     }
 
     /// Registra, o deja de registrar, lo que se copia.

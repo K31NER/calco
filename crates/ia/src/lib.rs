@@ -2,6 +2,7 @@
 
 mod audio;
 mod descarga;
+mod fondo;
 mod imagen;
 mod sonido;
 mod texto;
@@ -26,13 +27,23 @@ pub struct Taller {
     cohere: Option<transcribir::Cohere>,
     versor: Option<traducir::Versor>,
     supertonic: Option<voz::Supertonic>,
+    recortador: Option<fondo::Recortador>,
 }
 
 type Avance<'a> = &'a mut dyn FnMut(f32);
 
 impl Taller {
     pub fn nuevo(modelos: PathBuf, usuario: Option<PathBuf>) -> Taller {
-        Taller { modelos, usuario, ocria: None, whistle: None, cohere: None, versor: None, supertonic: None }
+        Taller {
+            modelos,
+            usuario,
+            ocria: None,
+            whistle: None,
+            cohere: None,
+            versor: None,
+            supertonic: None,
+            recortador: None,
+        }
     }
 
     pub fn atender(&mut self, p: Peticion, adjunto: &[u8], avance: Avance) -> Respuesta {
@@ -95,6 +106,12 @@ impl Taller {
             }
             Peticion::Traer { url, carpeta } => {
                 Some(traer::traer(&url, &carpeta, traer::TOPE, avance)?.to_string_lossy().into_owned())
+            }
+            Peticion::QuitarFondo { carpeta, nombre } => {
+                self.runtime()?;
+                let dir = self.carpeta(Paquete::Fondo);
+                let r = cargar(&mut self.recortador, || fondo::Recortador::abrir(&dir))?;
+                Some(r.quitar(adjunto, &carpeta, &nombre)?.to_string_lossy().into_owned())
             }
             Peticion::Bajar { .. } => None,
         })

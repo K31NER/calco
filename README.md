@@ -10,7 +10,7 @@ Reemplazo del portapapeles de **Win + V** para Windows 11: una ventana pequeña 
 guardados en carpetas y nada más. Sin emojis, GIF ni símbolos. Según lo que copies puede sacar el texto de una
 imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo en tu equipo**.
 
-> **En desarrollo.** Ya funciona todo lo de abajo. Falta el instalador.
+> **En desarrollo.** Ya funciona todo lo de abajo.
 
 ![Calco: lo copiado, los guardados, una traducción y el conversor](assets/captura.png)
 
@@ -26,10 +26,11 @@ imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo,
   a la carpeta Calco de Descargas. Calco no se conecta a nada hasta que lo pulsas.
 - **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
   Corre en un proceso aparte que arranca al usarla y se cierra a los 2, 5 o 15 minutos, con lo que devuelve toda la memoria.
+- **Quitar el fondo** de una imagen, sin internet. Los logos y textos sobre fondo liso se recortan por color; las fotos, con
+  un modelo pequeño que va bien si hay un motivo claro y falla en escenas confusas.
 - **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
   se instala aparte. Lo convertido queda copiado y se guarda en Calco (la lista y `Descargas\Calco`), en el Escritorio o en
-  la carpeta que elijas. A las imágenes también les quita el fondo si es liso, como en logos y capturas; con fotos no va
-  bien.
+  la carpeta que elijas. Si esa carpeta desaparece, se vuelve a guardar en Calco.
 - **Limpieza automática**: al apagar el equipo, cada día o cada varios días, hasta una semana. Lo fijado no se borra.
 - **Arranca con Windows**, solo para tu usuario y sin permisos de administrador. Se puede quitar en Ajustes.
 - **Dos diseños**, Lista y Foco, en tema claro u oscuro y tres tamaños.
@@ -46,6 +47,7 @@ imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo,
 | Audio a texto | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB |
 | Audio a texto (opcional) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | unos 370 MB |
 | Traducir | [VersorMT-EU10](https://huggingface.co/software-mansion/versorMT-EU10) | unos 140 MB |
+| Quitar el fondo | [U-2-Netp](https://huggingface.co/BritishWerewolf/U-2-Netp) | 5 MB |
 | Texto a voz | Voces de Windows | 0 MB |
 | Texto a voz (opcional) | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) | unos 400 MB |
 
@@ -60,8 +62,8 @@ comandos no se traducen.
 
 | En disco | Tamaño |
 |---|---|
-| Calco (`calco.exe` y `calco-ia.exe`) | 28 MB |
-| Con los modelos de leer imágenes, transcribir y traducir | 234 MB |
+| Calco (`calco.exe` y `calco-ia.exe`) | 31 MB |
+| Con los modelos de leer imágenes, transcribir, traducir y quitar el fondo | unos 240 MB |
 | Filee, aparte y opcional | 402 MB |
 
 | Al usarlo | Memoria máxima | Tiempo |
@@ -71,6 +73,7 @@ comandos no se traducen.
 | Oír un audio | 33 MB más | |
 | Transcribir 10 s de audio | 66 MB más | 1,9 s |
 | Sacar el texto de una captura | 204 MB más | 0,5 a 1,1 s |
+| Quitar el fondo de una foto | 321 MB más | 0,2 a 0,4 s |
 | Traducir una frase | 309 MB más | 0,1 a 1,7 s |
 
 Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del proceso de la IA, que se cierra solo.
@@ -91,9 +94,10 @@ Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del
 
 ## Instalar
 
-Descarga `Calco-0.1.0-windows-x64.zip` de [Releases](https://github.com/K31NER/calco/releases), descomprímelo en una
-carpeta fija y abre `calco.exe`. Los dos `.exe` tienen que seguir juntos. No está firmado, así que Windows puede avisar
-la primera vez.
+Descarga `Calco-0.2.0-instalador.exe` de [Releases](https://github.com/K31NER/calco/releases) y ábrelo. Se instala solo para
+tu usuario, sin permisos de administrador, y aparece en el menú Inicio; para actualizar, se abre el instalador nuevo. Al
+desinstalarlo pregunta si borrar también tu historial y tus guardados. No está firmado, así que Windows puede avisar la
+primera vez.
 
 ## Compilarlo
 
@@ -101,6 +105,8 @@ la primera vez.
 cargo build --release --workspace
 .\target\release\calco.exe
 ```
+
+El instalador se hace con [Inno Setup](https://jrsoftware.org/isinfo.php): ver `instalador/calco.iss`.
 
 La primera vez pregunta qué atajo usar. Después vive en el icono junto al reloj: con el botón derecho se pausa el
 registro o se sale. `calco --muestra` abre la ventana con datos de ejemplo.
