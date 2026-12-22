@@ -134,6 +134,18 @@ fn vaciar_respeta_fijados() {
     assert!(!png.exists());
 }
 
+/// Una contraseña borrada a mano no debe poder leerse en el disco.
+#[test]
+fn lo_borrado_no_queda_en_el_disco() {
+    let (d, mut h) = nuevo();
+    let id = h.agregar(texto("clave-secreta-1234"), 1).unwrap().unwrap();
+    h.borrar(id).unwrap();
+    for f in ["calco.db", "calco.db-wal"] {
+        let b = std::fs::read(d.path().join(f)).unwrap_or_default();
+        assert!(!b.windows(18).any(|v| v == b"clave-secreta-1234"), "sigue en {f}");
+    }
+}
+
 #[test]
 fn una_base_danada_se_aparta() {
     let d = TempDir::new().unwrap();

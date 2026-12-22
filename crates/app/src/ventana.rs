@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     rc::Rc,
 };
 
@@ -15,7 +15,8 @@ use slint::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::HWND, Graphics::Dwm::*, System::Registry::*, UI::Controls::MARGINS, UI::WindowsAndMessaging::*,
+        Foundation::HWND, Graphics::Dwm::*, Storage::FileSystem::GetDriveTypeW, System::Registry::*,
+        System::WindowsProgramming::DRIVE_REMOTE, UI::Controls::MARGINS, UI::WindowsAndMessaging::*,
     },
     w,
 };
@@ -67,7 +68,20 @@ pub fn fila(e: &Elemento, ahora: i64) -> Fila {
 
 /// Las rutas de red no se miran: si el servidor no responde, la ventana se quedaría parada.
 fn esta(r: &Path) -> bool {
-    r.as_os_str().to_string_lossy().starts_with(r"\\") || r.exists()
+    de_red(r) || r.exists()
+}
+
+fn de_red(r: &Path) -> bool {
+    match r.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
+                let raiz = [u16::from(d), b':'.into(), b'\\'.into(), 0];
+                unsafe { GetDriveTypeW(raiz.as_ptr()) == DRIVE_REMOTE }
+            }
+            _ => true,
+        },
+        _ => false,
+    }
 }
 
 fn recortar(t: &str, max: usize) -> String {
@@ -325,6 +339,13 @@ mod tests {
             fijado: false,
             copiado: 0,
         }
+    }
+
+    #[test]
+    fn las_rutas_de_red_no_se_miran() {
+        assert!(de_red(Path::new(r"\\servidor\carpeta\a.txt")));
+        assert!(!de_red(Path::new(r"C:\Windows\win.ini")));
+        assert!(esta(Path::new(r"C:\Windows")) && !esta(Path::new(r"C:\no\existe")));
     }
 
     #[test]

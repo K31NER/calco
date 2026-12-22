@@ -158,7 +158,7 @@ fn lo_vacio_no_cuenta() {
 fn no_se_escucha_a_si_mismo() {
     aislar();
     let (tx, rx) = mpsc::channel();
-    let escucha = escuchar(move |n| tx.send(n).unwrap()).unwrap();
+    let escucha = escuchar(move |n| tx.send(n.unwrap()).unwrap()).unwrap();
     poner(&[(CF_UNICODETEXT as u32, &utf16("ajeno"))]);
     assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Nuevo::Texto("ajeno".into()));
     escribir(&elemento(Tipo::Texto, "propio")).unwrap();
@@ -188,13 +188,41 @@ fn espera_si_esta_ocupado() {
     h.join().unwrap();
 }
 
+/// Quien escucha no tiene prisa: puede esperar más que la ventana.
+#[test]
+#[serial]
+fn la_escucha_insiste_si_tardan_en_soltarlo() {
+    aislar();
+    let (tx, rx) = mpsc::channel();
+    let _escucha = escuchar(move |n| tx.send(n.unwrap()).unwrap()).unwrap();
+    poner(&[(CF_UNICODETEXT as u32, &utf16("con paciencia"))]);
+    unsafe {
+        assert!(OpenClipboard(std::ptr::null_mut()) != 0);
+        std::thread::sleep(Duration::from_millis(900));
+        CloseClipboard();
+    }
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Nuevo::Texto("con paciencia".into()));
+}
+
+#[test]
+#[serial]
+fn lo_enorme_ni_se_lee() {
+    aislar();
+    poner(&[(CF_UNICODETEXT as u32, &utf16(&"a".repeat(6 * 1024 * 1024)))]);
+    assert_eq!(leer().unwrap(), None);
+    // Un HTML desmedido no impide guardar su texto.
+    let html = vec![b'x'; 6 * 1024 * 1024];
+    poner(&[(CF_UNICODETEXT as u32, &utf16("breve")), (formato("HTML Format"), &html)]);
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto("breve".into())));
+}
+
 /// Muchos programas copian en varios pasos. Leer entre medias les haría fallar a ellos.
 #[test]
 #[serial]
 fn deja_terminar_al_que_copia() {
     aislar();
     let (tx, rx) = mpsc::channel();
-    let _escucha = escuchar(move |n| tx.send(n).unwrap()).unwrap();
+    let _escucha = escuchar(move |n| tx.send(n.unwrap()).unwrap()).unwrap();
     for paso in ["a", "a b", "a b c"] {
         poner(&[(CF_UNICODETEXT as u32, &utf16(paso))]);
         std::thread::sleep(Duration::from_millis(15));

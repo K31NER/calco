@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -66,6 +67,12 @@ impl Historial {
 
     /// Guarda lo copiado. Si ya estaba, lo sube al principio. `None` si no cabe.
     pub fn agregar(&mut self, n: Nuevo, ahora: i64) -> Result<Option<i64>> {
+        let mini = miniatura(&n)?;
+        self.agregar_con(n, mini, ahora)
+    }
+
+    /// Como [`Historial::agregar`], con la miniatura ya hecha en otro hilo por [`miniatura`].
+    pub fn agregar_con(&mut self, n: Nuevo, mini: Option<Vec<u8>>, ahora: i64) -> Result<Option<i64>> {
         if !cabe(&n) {
             return Ok(None);
         }
@@ -87,7 +94,7 @@ impl Historial {
             Nuevo::Texto(t) => texto = t,
             Nuevo::Html { html: h, texto: t } => (texto, html) = (t, Some(h)),
             Nuevo::Imagen { png, ancho, alto } => {
-                imagen = Some(self.guardar_imagen(&huella, &png)?);
+                imagen = Some(self.guardar_imagen(&huella, &png, &mini.context("falta la miniatura")?)?);
                 medidas = Some((ancho, alto));
             }
             Nuevo::Archivos(r) => {
@@ -167,19 +174,19 @@ impl Historial {
         for i in &imagenes {
             self.quitar_archivos(i.as_slice());
         }
+        if !imagenes.is_empty() {
+            // Lo borrado seguiría legible en el registro de cambios. Si otro programa lo
+            // tiene en uso, se vaciará la próxima vez.
+            let _ = self.con.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
         Ok(imagenes.len())
     }
 
     /// Guarda el PNG y su miniatura. Devuelve el nombre común de los dos archivos.
-    fn guardar_imagen(&self, huella: &[u8], png: &[u8]) -> Result<String> {
+    fn guardar_imagen(&self, huella: &[u8], png: &[u8], mini: &[u8]) -> Result<String> {
         let nombre: String = huella.iter().take(16).map(|b| format!("{b:02x}")).collect();
-        let grande = image::load_from_memory(png).context("imagen ilegible")?;
-        let alto =
-            (u64::from(grande.height()) * u64::from(ANCHO_MINIATURA) / u64::from(grande.width().max(1))).clamp(1, 600);
-        let mini =
-            if grande.width() > ANCHO_MINIATURA { grande.thumbnail(ANCHO_MINIATURA, alto as u32) } else { grande };
         let (ruta, ruta_mini) = self.archivos(&nombre);
-        let hecho = fs::write(&ruta, png).map_err(anyhow::Error::from).and_then(|()| Ok(mini.save(&ruta_mini)?));
+        let hecho = fs::write(&ruta, png).and_then(|()| fs::write(&ruta_mini, mini));
         if hecho.is_err() {
             self.quitar_archivos(std::slice::from_ref(&nombre));
         }
@@ -217,6 +224,22 @@ impl Historial {
             copiado: f.get(9)?,
         })
     }
+}
+
+/// La miniatura de una imagen, en PNG; `None` si no es una imagen o no cabe en el historial.
+/// Tarda: mejor fuera del hilo de la ventana.
+pub fn miniatura(n: &Nuevo) -> Result<Option<Vec<u8>>> {
+    let Nuevo::Imagen { png, .. } = n else { return Ok(None) };
+    if !cabe(n) {
+        return Ok(None);
+    }
+    let grande = image::load_from_memory(png).context("imagen ilegible")?;
+    let alto =
+        (u64::from(grande.height()) * u64::from(ANCHO_MINIATURA) / u64::from(grande.width().max(1))).clamp(1, 600);
+    let mini = if grande.width() > ANCHO_MINIATURA { grande.thumbnail(ANCHO_MINIATURA, alto as u32) } else { grande };
+    let mut b = Cursor::new(Vec::new());
+    mini.write_to(&mut b, image::ImageFormat::Png)?;
+    Ok(Some(b.into_inner()))
 }
 
 fn conectar(base: &Path) -> rusqlite::Result<Connection> {

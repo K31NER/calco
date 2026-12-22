@@ -20,7 +20,11 @@ fn ejemplos(miniatura: Option<PathBuf>) -> Vec<Elemento> {
     let textos: [(Tipo, &str, i64); 9] = [
         (Tipo::Comando, "docker compose up -d --build", 1),
         (Tipo::Imagen, "", 4),
-        (Tipo::Texto, "The meeting has been moved to Thursday at ten in the morning.", 12),
+        (
+            Tipo::Texto,
+            "The meeting has been moved to Thursday at ten in the morning. Please bring the printed budget, the signed contract and the list of guests, because we will not have a projector and the room is small. The meeting should not take more than an hour, but keep the whole morning free just in case the client arrives late again, as happened last time.",
+            12,
+        ),
         (Tipo::Audio, "nota-de-voz.m4a", 20),
         (Tipo::Enlace, "https://huggingface.co/software-mansion/versorMT-EU10", 60),
         (Tipo::Html, "Producto\tTotal\nTeclado\t45", 120),

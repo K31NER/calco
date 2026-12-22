@@ -129,7 +129,8 @@ component Tarjeta inherits Rectangle {
                 spacing: 2px;
                 Text {
                     min-width: 0;
-                    vertical-stretch: 1;
+                    // Con el alto fijo, lo que no cabe se recorta con «…» en vez de tapar los botones.
+                    height: root.fila.alto - 38px;
                     text: root.fila.muestra;
                     color: Tema.texto;
                     wrap: word-wrap;
@@ -138,6 +139,7 @@ component Tarjeta inherits Rectangle {
                     font-size: root.fila.mono ? 12.5px : 13.5px;
                 }
                 Text {
+                    height: 18px;
                     text: root.fila.detalle;
                     color: Tema.texto3;
                     font-size: 12px;
@@ -268,7 +270,7 @@ export component Listado inherits Rectangle {
                         spacing: 2px;
                         Text {
                             min-width: 0;
-                            max-height: 76px;
+                            height: min(self.preferred-height, 76px);
                             text: detalle.fila.muestra;
                             color: Tema.texto;
                             wrap: word-wrap;

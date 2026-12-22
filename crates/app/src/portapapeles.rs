@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use calco_nucleo::{Elemento, Nuevo};
+use calco_nucleo::{Elemento, MAX_IMAGEN, MAX_TEXTO, Nuevo};
 use image::{DynamicImage, ImageFormat, RgbaImage, codecs::bmp::BmpDecoder};
 use windows_sys::{
     Win32::{
@@ -37,8 +37,10 @@ const ARCHIVOS: u32 = CF_HDROP as u32;
 const DIB: u32 = CF_DIB as u32;
 const DIBV5: u32 = CF_DIBV5 as u32;
 
-/// Otro programa puede tenerlo abierto justo al copiar: se insiste durante 0,3 s.
+/// Otro programa puede tenerlo abierto justo al copiar. La ventana insiste durante 0,3 s;
+/// quien escucha no hace esperar a nadie, y sigue hasta 3 s.
 const INTENTOS: u32 = 10;
+const INTENTOS_ESCUCHA: u32 = 100;
 const PAUSA: Duration = Duration::from_millis(30);
 
 /// Lo que se espera antes de leer. Muchos programas copian en varios pasos, y encontrarse
@@ -58,12 +60,17 @@ fn marca_propia() -> u32 {
     formato(w!("Calco"))
 }
 
+/// Lo máximo que se lee de cada formato. En UTF-16 cada letra ocupa el doble, y una imagen
+/// sin comprimir, mucho más que su PNG.
+const TOPE_TEXTO: usize = 2 * MAX_TEXTO + 2;
+const TOPE_DIB: usize = 512 * 1024 * 1024;
+
 /// Portapapeles abierto; se cierra al soltarlo.
 struct Abierto;
 
 impl Abierto {
-    fn abrir(duena: HWND) -> Result<Abierto> {
-        for i in 0..INTENTOS {
+    fn abrir(duena: HWND, intentos: u32) -> Result<Abierto> {
+        for i in 0..intentos {
             if i > 0 {
                 thread::sleep(PAUSA);
             }
@@ -74,14 +81,28 @@ impl Abierto {
         bail!("otro programa tiene ocupado el portapapeles")
     }
 
-    /// Copia los bytes de un formato. `None` si no está o no se puede leer.
-    fn datos(&self, formato: u32) -> Option<Vec<u8>> {
+    /// Lo que ocupa un formato, sin copiarlo; 0 si no está.
+    fn tamano(&self, formato: u32) -> usize {
+        if !hay(formato) {
+            return 0;
+        }
+        unsafe {
+            let h = GetClipboardData(formato);
+            if h.is_null() { 0 } else { GlobalSize(h) }
+        }
+    }
+
+    /// Copia los bytes de un formato. `None` si no está, no se puede leer o pasa del tope.
+    fn datos(&self, formato: u32, tope: usize) -> Option<Vec<u8>> {
         if !hay(formato) {
             return None;
         }
         unsafe {
             let h = GetClipboardData(formato);
             if h.is_null() {
+                return None;
+            }
+            if GlobalSize(h) > tope {
                 return None;
             }
             let p = GlobalLock(h);
@@ -123,18 +144,25 @@ impl Drop for Abierto {
 
 /// Lo que hay ahora. `None` si está vacío, es privado o no es de un tipo admitido.
 pub fn leer() -> Result<Option<Nuevo>> {
-    let a = Abierto::abrir(null_mut())?;
+    leer_con(INTENTOS)
+}
+
+fn leer_con(intentos: u32) -> Result<Option<Nuevo>> {
+    let a = Abierto::abrir(null_mut(), intentos)?;
     if privado(&a) {
         return Ok(None);
     }
     if hay(ARCHIVOS) {
         return Ok(archivos().map(Nuevo::Archivos));
     }
-    let texto = a.datos(TEXTO).map(|b| de_utf16(&b)).filter(|t| !t.trim().is_empty());
+    let texto = a.datos(TEXTO, TOPE_TEXTO).map(|b| de_utf16(&b)).filter(|t| !t.trim().is_empty());
+    if texto.is_none() && a.tamano(TEXTO) > TOPE_TEXTO {
+        return Ok(None);
+    }
     // Excel o Word ponen además una imagen de lo copiado: si hay texto, manda el texto.
     let Some(texto) = texto else {
-        let png = a.datos(formato(w!("PNG")));
-        let dib = if png.is_some() { None } else { a.datos(DIBV5).or_else(|| a.datos(DIB)) };
+        let png = a.datos(formato(w!("PNG")), MAX_IMAGEN);
+        let dib = if png.is_some() { None } else { a.datos(DIBV5, TOPE_DIB).or_else(|| a.datos(DIB, TOPE_DIB)) };
         // Convertir puede tardar: antes se deja libre el portapapeles.
         drop(a);
         return match (png, dib) {
@@ -143,7 +171,7 @@ pub fn leer() -> Result<Option<Nuevo>> {
             _ => Ok(None),
         };
     };
-    let html = a.datos(formato(w!("HTML Format"))).and_then(|b| fragmento(&b));
+    let html = a.datos(formato(w!("HTML Format")), MAX_TEXTO).and_then(|b| fragmento(&b));
     Ok(Some(match html {
         Some(html) => Nuevo::Html { html, texto },
         None => Nuevo::Texto(texto),
@@ -154,7 +182,7 @@ pub fn leer() -> Result<Option<Nuevo>> {
 fn privado(a: &Abierto) -> bool {
     hay(formato(w!("ExcludeClipboardContentFromMonitorProcessing")))
         || hay(formato(w!("Clipboard Viewer Ignore")))
-        || a.datos(formato(w!("CanIncludeInClipboardHistory"))).is_some_and(|b| b.starts_with(&[0; 4]))
+        || a.datos(formato(w!("CanIncludeInClipboardHistory")), 64).is_some_and(|b| b.starts_with(&[0; 4]))
 }
 
 /// Con el portapapeles ya abierto.
@@ -285,7 +313,7 @@ pub fn escribir(e: &Elemento) -> Result<()> {
         }
     }
     let ventana = Ventana::nueva()?;
-    let a = Abierto::abrir(ventana.0)?;
+    let a = Abierto::abrir(ventana.0, INTENTOS)?;
     ensure!(unsafe { EmptyClipboard() } != 0, "no se pudo vaciar el portapapeles");
     a.poner(marca_propia(), &[1])?;
     for (f, datos) in &formatos {
@@ -332,8 +360,9 @@ pub struct Escucha {
     id: u32,
 }
 
-/// Llama a `avisar`, desde otro hilo, con cada cosa que copie otro programa.
-pub fn escuchar(avisar: impl Fn(Nuevo) + Send + 'static) -> Result<Escucha> {
+/// Llama a `avisar`, desde otro hilo, con cada cosa que copie otro programa, o con el error
+/// si no se pudo leer.
+pub fn escuchar(avisar: impl Fn(Result<Nuevo>) + Send + 'static) -> Result<Escucha> {
     let (listo, espera) = mpsc::channel();
     let hilo = thread::Builder::new().name("portapapeles".into()).spawn(move || {
         let ventana = match Ventana::nueva() {
@@ -362,10 +391,10 @@ pub fn escuchar(avisar: impl Fn(Nuevo) + Send + 'static) -> Result<Escucha> {
                 }
             }
             if !hay(marca_propia()) {
-                match leer() {
-                    Ok(Some(n)) => avisar(n),
+                match leer_con(INTENTOS_ESCUCHA) {
+                    Ok(Some(n)) => avisar(Ok(n)),
                     Ok(None) => {}
-                    Err(e) => eprintln!("calco: no se registró lo copiado: {e:#}"),
+                    Err(e) => avisar(Err(e)),
                 }
             }
         }

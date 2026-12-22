@@ -33,6 +33,8 @@ pub(crate) struct Combo {
     otros: u8,
     /// La V que está bajada ya se tragó.
     tragada: bool,
+    /// Cuándo bajó la V por última vez, en milisegundos de Windows.
+    ultima: u32,
 }
 
 impl Combo {
@@ -56,8 +58,16 @@ impl Combo {
         Accion::Dejar
     }
 
-    /// Windows no avisa de todas las teclas (por ejemplo, al bloquear el equipo).
-    pub(crate) fn corregir(&mut self, win: bool, otros: bool) {
+    /// Antes de cada V que baja. Windows no avisa de todas las teclas (por ejemplo, al
+    /// bloquear el equipo).
+    pub(crate) fn corregir(&mut self, win: bool, otros: bool, ms: u32) {
+        // Mantenida, la V se repite al menos cada segundo. Tras más tiempo es otra pulsación,
+        // y la anterior se soltó sin que llegara el aviso.
+        const REPETICION: u32 = 1200;
+        if ms.wrapping_sub(self.ultima) > REPETICION {
+            self.tragada = false;
+        }
+        self.ultima = ms;
         self.win = win;
         if !otros {
             self.otros = 0;
@@ -162,7 +172,11 @@ unsafe extern "system" fn gancho(codigo: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let accion = COMBO.with_borrow_mut(|c| {
             if k.vkCode == VK_V as u32 && baja {
                 let bajada = |t: VIRTUAL_KEY| unsafe { GetAsyncKeyState(t as i32) < 0 };
-                c.corregir(bajada(VK_LWIN) || bajada(VK_RWIN), [VK_SHIFT, VK_CONTROL, VK_MENU].into_iter().any(bajada));
+                c.corregir(
+                    bajada(VK_LWIN) || bajada(VK_RWIN),
+                    [VK_SHIFT, VK_CONTROL, VK_MENU].into_iter().any(bajada),
+                    k.time,
+                );
             }
             c.tecla(k.vkCode, baja)
         });
@@ -241,11 +255,24 @@ mod tests {
     fn se_corrige_si_se_perdio_una_tecla() {
         let mut c = Combo::default();
         c.tecla(WIN, true);
-        c.corregir(false, false);
+        c.corregir(false, false, 0);
         assert_eq!(c.tecla(V, true), Accion::Dejar);
         c.tecla(VK_LCONTROL as u32, true);
-        c.corregir(true, false);
+        c.corregir(true, false, 0);
         assert_eq!(c.tecla(V, true), Accion::Disparar);
+    }
+
+    /// Si se soltó la V donde el gancho no llega (pantalla de bloqueo), la siguiente es otra.
+    #[test]
+    fn una_v_soltada_a_escondidas_no_se_come_la_siguiente() {
+        let mut c = Combo::default();
+        c.tecla(WIN, true);
+        c.corregir(true, false, 1000);
+        assert_eq!(c.tecla(V, true), Accion::Disparar);
+        c.corregir(true, false, 1500);
+        assert_eq!(c.tecla(V, true), Accion::Tragar, "repetición al mantenerla");
+        c.corregir(false, false, 9000);
+        assert_eq!(c.tecla(V, true), Accion::Dejar);
     }
 
     #[test]

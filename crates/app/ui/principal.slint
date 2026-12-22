@@ -96,7 +96,8 @@ export component Principal inherits Window {
     forward-focus: teclas;
 
     reloj := Timer {
-        interval: 2.6s;
+        // Los avisos largos necesitan más tiempo para leerse.
+        interval: max(2.6s, root.aviso.character-count * 80ms);
         running: false;
         triggered => {
             root.aviso = "";
@@ -310,6 +311,9 @@ export component Principal inherits Window {
             background: Tema.texto;
             accessible-role: text;
             accessible-label: root.aviso;
+            TouchArea {
+                clicked => { root.aviso = ""; }
+            }
             letrero := Text {
                 width: min(root.width - 56px, self.preferred-width);
                 text: root.aviso;

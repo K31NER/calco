@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use calco_nucleo::{Ajustes, Apertura, Atajo, Historial, Nuevo, limpiar, limpiar_ahora};
+use calco_nucleo::{Ajustes, Apertura, Atajo, Historial, Nuevo, limpiar, limpiar_ahora, miniatura};
 use slint::{
     ComponentHandle, Timer, TimerMode,
     winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
@@ -187,15 +187,23 @@ impl App {
     fn registrar(&self, si: bool) {
         self.escucha.take();
         if si {
-            match portapapeles::escuchar(|n| en_la_ventana(move |app| app.agregar(n))) {
+            // La miniatura se hace aquí, en el hilo que escucha, para no parar la ventana.
+            let recibir = |n: Result<Nuevo>| {
+                let listo = n.and_then(|n| Ok((miniatura(&n)?, n)));
+                en_la_ventana(move |app| match listo {
+                    Ok((mini, n)) => app.agregar(n, mini),
+                    Err(e) => app.contar(format!("No se guardó lo último que copiaste: {e:#}")),
+                });
+            };
+            match portapapeles::escuchar(recibir) {
                 Ok(e) => *self.escucha.borrow_mut() = Some(e),
                 Err(e) => self.contar(format!("{e:#}")),
             }
         }
     }
 
-    fn agregar(&self, n: Nuevo) {
-        self.intentar(|a| a.historial.borrow_mut().agregar(n, sistema::ahora()).map(drop));
+    fn agregar(&self, n: Nuevo, mini: Option<Vec<u8>>) {
+        self.intentar(|a| a.historial.borrow_mut().agregar_con(n, mini, sistema::ahora()).map(drop));
     }
 
     /// Hace algo con el historial, enseña cómo queda y, si falla, lo cuenta.
