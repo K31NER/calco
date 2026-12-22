@@ -13,6 +13,7 @@ pub enum Orden {
     Abrir,
     /// Dejar de registrar lo que se copia, o volver a hacerlo.
     Pausar,
+    Acerca,
     Salir,
 }
 
@@ -24,15 +25,17 @@ pub fn poner(ordenar: impl Fn(Orden) + Send + Sync + Clone + 'static) -> Result<
 
     let abrir = MenuItem::new("Abrir Calco", true, None);
     let pausar = CheckMenuItem::new("Pausar el registro", true, false, None);
+    let acerca = MenuItem::new("Acerca de Calco", true, None);
     let salir = MenuItem::new("Salir", true, None);
-    let menu = Menu::with_items(&[&abrir, &pausar, &PredefinedMenuItem::separator(), &salir])?;
+    let menu = Menu::with_items(&[&abrir, &pausar, &PredefinedMenuItem::separator(), &acerca, &salir])?;
 
-    let (id_abrir, id_pausar) = (abrir.id().clone(), pausar.id().clone());
+    let (id_abrir, id_pausar, id_acerca) = (abrir.id().clone(), pausar.id().clone(), acerca.id().clone());
     let o = ordenar.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         o(match e.id {
             i if i == id_abrir => Orden::Abrir,
             i if i == id_pausar => Orden::Pausar,
+            i if i == id_acerca => Orden::Acerca,
             _ => Orden::Salir,
         });
     })));

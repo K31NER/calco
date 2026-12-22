@@ -1,0 +1,54 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Tema } from "tema.slint";
+import { Cabecera } from "guardados.slint";
+import { Opciones } from "ajustes.slint";
+
+component Renglon inherits Text {
+    color: Tema.texto2;
+    font-size: 12px;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+export component PaginaAcerca inherits VerticalLayout {
+    // El sello de Slint sigue su propia paleta.
+    property <bool> oscuro: Tema.oscuro;
+    init => { Palette.color-scheme = self.oscuro ? ColorScheme.dark : ColorScheme.light; }
+    changed oscuro => { Palette.color-scheme = self.oscuro ? ColorScheme.dark : ColorScheme.light; }
+    padding: 11px;
+    Cabecera {
+        texto: "Acerca de Calco";
+        volver => { Opciones.acerca = false; }
+    }
+    VerticalLayout {
+        vertical-stretch: 1;
+        alignment: center;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../../../assets/icono.png");
+                width: 60px;
+                height: 60px;
+            }
+        }
+        Text {
+            text: "Calco " + Opciones.version;
+            color: Tema.texto;
+            font-size: 18px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Renglon { text: "Código abierto con licencia MIT"; }
+        Rectangle { height: 10px; }
+        // Estos dos los piden sus licencias.
+        Renglon { text: "Traducción: Built with versorMT-EU10 by Software Mansion S.A."; }
+        HorizontalLayout {
+            alignment: center;
+            AboutSlint {
+                width: 150px;
+                height: 88px;
+            }
+        }
+    }
+}

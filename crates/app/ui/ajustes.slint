@@ -1,8 +1,10 @@
-import { AboutSlint, Palette } from "std-widgets.slint";
 import { Tema } from "tema.slint";
-import { Barra, Boton, Icono, Opcion, Segmentos, Selector } from "piezas.slint";
+import { Barra, Boton, Icono, Opcion, Pulsable, Segmentos, Selector } from "piezas.slint";
 
 export global Opciones {
+    in property <string> version;
+    // Se ve «Acerca de Calco».
+    in-out property <bool> acerca;
     in property <string> diseno: "foco";
     in property <string> tema: "windows";
     in property <string> tamano: "m";
@@ -70,10 +72,6 @@ component Renglon inherits Rectangle {
 
 export component PaginaAjustes inherits Rectangle {
     in-out property <bool> menu;
-    // El sello de Slint sigue su propia paleta.
-    property <bool> oscuro: Tema.oscuro;
-    init => { Palette.color-scheme = self.oscuro ? ColorScheme.dark : ColorScheme.light; }
-    changed oscuro => { Palette.color-scheme = self.oscuro ? ColorScheme.dark : ColorScheme.light; }
     // Dónde abrir el menú, en coordenadas de la ventana.
     out property <length> menu-x: boton-limpieza.absolute-position.x + boton-limpieza.width;
     out property <length> menu-y: boton-limpieza.absolute-position.y + boton-limpieza.height + 5px;
@@ -260,19 +258,22 @@ export component PaginaAjustes inherits Rectangle {
                     }
                 }
             }
-            Text {
-                text: "Traducción: Built with versorMT-EU10 by Software Mansion S.A.";
-                color: Tema.texto3;
-                font-size: 11.5px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-            // Lo pide la licencia de Slint.
             HorizontalLayout {
                 alignment: center;
-                AboutSlint {
-                    width: 150px;
-                    height: 74px;
+                acerca := Pulsable {
+                    nombre: "Acerca de Calco";
+                    height: 24px;
+                    pulsado => { Opciones.acerca = true; }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: "Acerca de Calco";
+                            color: acerca.encima ? Tema.texto2 : Tema.texto3;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
         }

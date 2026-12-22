@@ -94,7 +94,7 @@ Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del
 
 ## Instalar
 
-Descarga `Calco-0.2.0-instalador.exe` de [Releases](https://github.com/K31NER/calco/releases) y ábrelo. Se instala solo para
+Descarga `Calco-0.2.1-instalador.exe` de [Releases](https://github.com/K31NER/calco/releases) y ábrelo. Se instala solo para
 tu usuario, sin permisos de administrador, y aparece en el menú Inicio; para actualizar, se abre el instalador nuevo. Al
 desinstalarlo pregunta si borrar también tu historial y tus guardados. No está firmado, así que Windows puede avisar la
 primera vez.

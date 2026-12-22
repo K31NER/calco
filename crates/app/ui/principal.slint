@@ -3,6 +3,7 @@ import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
 import { Acciones, Listado, Sonido } from "listado.slint";
 import { Visor } from "visor.slint";
 import { Menu, Opciones, PaginaAjustes } from "ajustes.slint";
+import { PaginaAcerca } from "acerca.slint";
 import { Ayuda, PaginaAyuda } from "ayuda.slint";
 import { Casilla, Guardados, PaginaGuardados } from "guardados.slint";
 
@@ -91,7 +92,11 @@ export component Principal inherits Window {
         }
     }
 
+    property <bool> acerca: Opciones.acerca;
+    changed acerca => { teclas.focus(); }
+
     public function preparar() {
+        Opciones.acerca = false;
         root.menu = false;
         root.aviso = "";
         Guardados.menu = false;
@@ -143,7 +148,9 @@ export component Principal inherits Window {
     teclas := FocusScope {
         capture-key-pressed(e) => {
             if (e.text == Key.Escape) {
-                if (Ayuda.estado != 0) {
+                if (Opciones.acerca) {
+                    Opciones.acerca = false;
+                } else if (Ayuda.estado != 0) {
                     Ayuda.cancelar();
                 } else if (root.menu) {
                     root.menu = false;
@@ -157,6 +164,9 @@ export component Principal inherits Window {
                     root.cerrar();
                 }
                 return accept;
+            }
+            if (Opciones.acerca) {
+                return reject;
             }
             if (Ayuda.estado != 0) {
                 // Con el foco en un botón, Enter es para el botón.
@@ -244,7 +254,7 @@ export component Principal inherits Window {
         }
         // Lo que nadie ha usado: si es una letra, se busca.
         key-pressed(e) => {
-            if (Ayuda.estado == 0 && root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
+            if (!Opciones.acerca && Ayuda.estado == 0 && root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
                 buscador.focus();
                 root.busca += e.text;
                 root.buscar(root.busca);
@@ -254,7 +264,7 @@ export component Principal inherits Window {
         }
 
         VerticalLayout {
-            visible: Ayuda.estado == 0;
+            visible: Ayuda.estado == 0 && !Opciones.acerca;
             // Cabecera de Foco: una sola fila.
             cabecera := Rectangle {
                 height: root.foco ? 53px : root.pestana != 2 ? 97px : 55px;
@@ -326,7 +336,8 @@ export component Principal inherits Window {
             }
         }
 
-        if Ayuda.estado != 0: PaginaAyuda { }
+        if Ayuda.estado != 0 && !Opciones.acerca: PaginaAyuda { }
+        if Opciones.acerca: PaginaAcerca { }
 
         if root.menu: TouchArea {
             clicked => { root.menu = false; }

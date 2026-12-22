@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use calco_app::{
-    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Principal},
+    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Principal},
     ventana::Vista,
 };
 use calco_nucleo::{Elemento, Tipo};
@@ -203,6 +203,20 @@ fn se_maneja_con_el_teclado() {
     slint::platform::update_timers_and_animations();
     tecla("n".into());
     assert_eq!((g.get_nombre().as_str(), dicho().len()), ("n", 0));
+
+    // «Acerca de Calco»: no se escribe detrás, y Esc vuelve sin cerrar la ventana.
+    dicho();
+    let o = ui.global::<Opciones>();
+    ui.set_pestana(0);
+    o.set_acerca(true);
+    slint::platform::update_timers_and_animations();
+    tecla("a".into());
+    tecla(Key::Return.into());
+    tecla(Key::Delete.into());
+    tecla(Key::Escape.into());
+    assert!(!o.get_acerca() && dicho().is_empty());
+    tecla(Key::Escape.into());
+    assert_eq!(dicho(), ["cerrar"]);
 }
 
 /// Enter y Supr deben actuar sobre lo que el usuario eligió, aunque la lista se mueva.

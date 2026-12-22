@@ -250,6 +250,12 @@ impl App {
                 let pausado = self.escucha.borrow().is_none();
                 self.registrar(pausado);
             }
+            Orden::Acerca => {
+                if !self.visible.get() {
+                    self.abrir();
+                }
+                self.ui.global::<Opciones>().set_acerca(true);
+            }
             Orden::Salir => self.salir(),
         }
     }

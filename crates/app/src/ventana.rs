@@ -337,6 +337,7 @@ impl Vista {
         });
         o.set_transcriptor(if a.transcriptor == Transcriptor::Cohere { "cohere" } else { "whistle" }.into());
         o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
+        o.set_version(env!("CARGO_PKG_VERSION").into());
         o.set_arranque(if a.arranque.unwrap_or(true) { "si" } else { "no" }.into());
         let (salida, donde) = match &a.salida {
             Salida::Calco => ("calco", "En tu lista de Calco y en Descargas, carpeta Calco".into()),
