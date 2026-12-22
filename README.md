@@ -10,15 +10,20 @@ Reemplazo del portapapeles de **Win + V** para Windows 11: una ventana pequeña 
 guardados en carpetas y nada más. Sin emojis, GIF ni símbolos. Según lo que copies puede sacar el texto de una
 imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo en tu equipo**.
 
-> **En desarrollo.** Ya funciona como portapapeles: historial, buscador, los dos diseños, Win + V y limpieza
-> automática. Faltan los guardados, la IA, el conversor y el instalador.
+> **En desarrollo.** Ya funciona todo lo de abajo. Faltan el instalador y el inicio con Windows.
 
-![Calco: diseño Foco, diseño Lista y Ajustes](assets/captura.png)
+![Calco: lo copiado, los guardados, una traducción y el conversor](assets/captura.png)
 
 ## Qué hace
 
 - **Copiado**: texto, enlaces, HTML, imágenes y archivos, con buscador que no distingue tildes ni mayúsculas. Se maneja
   entero con el teclado o con el ratón, y se pueden fijar elementos.
+- **Guardados**: carpetas y subcarpetas con su nombre, color e icono (Python, Rust, Docker…) para los comandos y textos
+  que se olvidan. No caducan nunca.
+- **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
+  Corre en un proceso aparte que arranca al usarla y se cierra a los 2, 5 o 15 minutos, con lo que devuelve toda la memoria.
+- **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
+  se instala aparte. Lo convertido queda copiado y en `Descargas\Calco`.
 - **Limpieza automática**: al apagar el equipo, cada día o cada varios días, hasta una semana. Lo fijado no se borra.
 - **Dos diseños**, Lista y Foco, en tema claro u oscuro y tres tamaños.
 - **Win + V** o Ctrl + Alt + V, sin permisos de administrador ni cambios en Windows: al cerrar Calco, Win + V vuelve a
@@ -26,27 +31,23 @@ imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo,
 - **Privado**: no registra lo que las aplicaciones marcan como confidencial, como hacen los gestores de contraseñas.
   Lo demás se guarda sin cifrar en `%APPDATA%\Calco`.
 
-## Qué falta
-
-- **Guardados**: carpetas y subcarpetas con su nombre, color e icono (Python, Rust, Docker…) para los comandos y textos
-  que se olvidan. No caducarán nunca.
-- **IA bajo demanda**: los modelos correrán en un proceso aparte que arranca al usarlos y se cierra tras unos minutos,
-  con lo que devuelve toda la memoria.
-- **Conversor**: imágenes, audio y HTML a otros formatos con Filee, si está instalado.
-- **Instalador** e inicio con Windows.
-
-## Modelos previstos
+## Modelos
 
 | Función | Modelo | Tamaño |
 |---|---|---|
-| Imagen a texto | [OCRia-nano 1.5](https://huggingface.co/llamaindex/OCRia-nano) | 99 MB |
-| Audio a texto | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 17 MB |
+| Imagen a texto | [OCRia-nano 1.5](https://huggingface.co/llamaindex/OCRia-nano) | 29 MB |
+| Audio a texto | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB |
 | Audio a texto (opcional) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | unos 370 MB |
 | Traducir | [VersorMT-EU10](https://huggingface.co/software-mansion/versorMT-EU10) | unos 140 MB |
 | Texto a voz | Voces de Windows | 0 MB |
 | Texto a voz (opcional) | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) | unos 400 MB |
 
-Cada uno se descargará la primera vez que se use, avisando antes del tamaño.
+Cada uno se descarga la primera vez que se usa, avisando antes del tamaño, o se copia si otro programa ya lo tenía. Todos
+menos Whistle y las voces de Windows comparten ONNX Runtime, otros 15 MB.
+
+Se leen audios MP3, M4A, WAV, FLAC, AAC, WMA, OGG y OPUS (las notas de voz de WhatsApp). VersorMT traduce bien frases
+normales, pero falla con palabras sueltas y jerga técnica: por eso el resultado se enseña antes de pegarlo, y los
+comandos no se traducen.
 
 ## Atajos
 
@@ -64,7 +65,7 @@ Cada uno se descargará la primera vez que se use, avisando antes del tamaño.
 ## Probarlo
 
 ```powershell
-cargo build --release
+cargo build --release --workspace
 .\target\release\calco.exe
 ```
 
@@ -74,12 +75,13 @@ registro o se sale. `calco --muestra` abre la ventana con datos de ejemplo.
 ## Cómo está hecho
 
 - **Rust** con [Slint](https://slint.dev) para la ventana: código nativo, sin navegador.
-- Historial y guardados en **SQLite**.
-- `crates/nucleo` guarda, busca y limpia, sin saber nada de ventanas; `crates/app` habla con Windows.
+- Historial en **SQLite**; guardados en un JSON con copia diaria.
+- `crates/nucleo` guarda, busca y limpia, sin saber nada de ventanas; `crates/app` habla con Windows; `crates/ia` es el
+  proceso de los modelos.
 - En reposo gasta unos 30 MB, unos 7 de ellos propios, y nada de procesador. Al pulsar el atajo aparece en unos 50 ms;
   la primera vez, en unos 100.
-- Modelos, cuando lleguen, con [ONNX Runtime](https://onnxruntime.ai), [LiteParse](https://github.com/run-llama/liteparse) y el motor
-  de [Needle](https://github.com/cactus-compute/needle).
+- Modelos con [ONNX Runtime](https://onnxruntime.ai) y el motor de [Needle](https://github.com/cactus-compute/needle).
+  `crates/ocria` es el lector de imágenes de [LiteParse](https://github.com/run-llama/liteparse) (Apache 2.0), sin el resto.
 - Iconos de [Lucide](https://lucide.dev) y [Simple Icons](https://simpleicons.org).
 
 ## Créditos
