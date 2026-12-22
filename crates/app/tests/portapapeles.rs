@@ -1,0 +1,189 @@
+//! Contra el portapapeles de Windows de verdad, pero en una estación de ventanas propia:
+//! cada una tiene el suyo, así que no se toca lo que el usuario tenga copiado.
+
+use std::{path::PathBuf, ptr::null, sync::OnceLock, sync::mpsc, time::Duration};
+
+use calco_app::portapapeles::{escribir, escuchar, leer};
+use calco_nucleo::{Elemento, Nuevo, Tipo};
+use serial_test::serial;
+use windows_sys::Win32::{
+    Foundation::GENERIC_ALL,
+    System::{DataExchange::*, Memory::*, Ole::*, StationsAndDesktops::*},
+};
+
+fn aislar() {
+    static ESCRITORIO: OnceLock<usize> = OnceLock::new();
+    let e = *ESCRITORIO.get_or_init(|| unsafe {
+        let estacion = CreateWindowStationW(null(), 0, GENERIC_ALL, null());
+        assert!(!estacion.is_null() && SetProcessWindowStation(estacion) != 0, "sin estación propia");
+        let nombre: Vec<u16> = "Default\0".encode_utf16().collect();
+        let e = CreateDesktopW(nombre.as_ptr(), null(), null(), 0, GENERIC_ALL, null());
+        assert!(!e.is_null(), "sin escritorio propio");
+        e as usize
+    });
+    unsafe { assert!(SetThreadDesktop(e as _) != 0) };
+}
+
+/// Pone formatos a mano, como lo haría otro programa.
+fn poner(formatos: &[(u32, &[u8])]) {
+    unsafe {
+        assert!(OpenClipboard(std::ptr::null_mut()) != 0);
+        EmptyClipboard();
+        for (f, datos) in formatos {
+            let h = GlobalAlloc(GMEM_MOVEABLE, datos.len());
+            let p = GlobalLock(h);
+            std::ptr::copy_nonoverlapping(datos.as_ptr(), p.cast(), datos.len());
+            GlobalUnlock(h);
+            assert!(!SetClipboardData(*f, h).is_null());
+        }
+        CloseClipboard();
+    }
+}
+
+fn formato(nombre: &str) -> u32 {
+    let n: Vec<u16> = nombre.encode_utf16().chain([0]).collect();
+    unsafe { RegisterClipboardFormatW(n.as_ptr()) }
+}
+
+fn utf16(t: &str) -> Vec<u8> {
+    t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}
+
+fn elemento(tipo: Tipo, texto: &str) -> Elemento {
+    Elemento {
+        id: 1,
+        tipo,
+        texto: texto.into(),
+        html: None,
+        imagen: None,
+        miniatura: None,
+        medidas: None,
+        rutas: vec![],
+        fijado: false,
+        copiado: 0,
+    }
+}
+
+#[test]
+#[serial]
+fn ida_y_vuelta_de_texto() {
+    aislar();
+    let t = "Reunión 🚀 a las 10\r\n\tcon ñ y «comillas»\r\n";
+    escribir(&elemento(Tipo::Texto, t)).unwrap();
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto(t.into())));
+}
+
+#[test]
+#[serial]
+fn ida_y_vuelta_de_imagen() {
+    aislar();
+    let d = tempfile::TempDir::new().unwrap();
+    let ruta = d.path().join("a.png");
+    let original =
+        image::RgbaImage::from_fn(31, 17, |x, y| image::Rgba([x as u8 * 8, y as u8 * 15, 77, (x * 8) as u8]));
+    original.save(&ruta).unwrap();
+    escribir(&Elemento { imagen: Some(ruta), ..elemento(Tipo::Imagen, "") }).unwrap();
+    let Some(Nuevo::Imagen { png, ancho, alto }) = leer().unwrap() else { panic!() };
+    assert_eq!((ancho, alto), (31, 17));
+    assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8(), original);
+}
+
+/// Una captura llega como mapa de bits, y muchos programas dejan la transparencia a cero.
+#[test]
+#[serial]
+fn un_mapa_de_bits_sin_transparencia_sale_opaco() {
+    aislar();
+    let mut dib = Vec::new();
+    for v in [40i32, 2, 1] {
+        dib.extend(v.to_le_bytes());
+    }
+    dib.extend([1, 0, 32, 0]);
+    dib.extend([0; 24]);
+    dib.extend([255, 0, 0, 0, 0, 0, 255, 0]); // azul y rojo, en BGRA
+    poner(&[(CF_DIB as u32, &dib)]);
+    let Some(Nuevo::Imagen { png, .. }) = leer().unwrap() else { panic!() };
+    let i = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert_eq!((i.get_pixel(0, 0).0, i.get_pixel(1, 0).0), ([0, 0, 255, 255], [255, 0, 0, 255]));
+}
+
+#[test]
+#[serial]
+fn html_trae_su_texto() {
+    aislar();
+    let html = "<b>Año</b> <i>ñ</i>";
+    escribir(&Elemento { html: Some(html.into()), ..elemento(Tipo::Html, "Año ñ") }).unwrap();
+    assert_eq!(leer().unwrap(), Some(Nuevo::Html { html: html.into(), texto: "Año ñ".into() }));
+}
+
+#[test]
+#[serial]
+fn ida_y_vuelta_de_archivos() {
+    aislar();
+    let rutas = vec![PathBuf::from("C:\\a\\Año.mp3"), PathBuf::from("C:\\b.txt")];
+    escribir(&Elemento { rutas: rutas.clone(), ..elemento(Tipo::Archivo, "") }).unwrap();
+    assert_eq!(leer().unwrap(), Some(Nuevo::Archivos(rutas)));
+}
+
+#[test]
+#[serial]
+fn no_lee_lo_privado() {
+    aislar();
+    let texto = utf16("secreto");
+    let t = (CF_UNICODETEXT as u32, texto.as_slice());
+    poner(&[t]);
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto("secreto".into())));
+    for marca in ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"] {
+        poner(&[t, (formato(marca), &[0])]);
+        assert_eq!(leer().unwrap(), None, "{marca}");
+    }
+    let historial = formato("CanIncludeInClipboardHistory");
+    poner(&[t, (historial, &0u32.to_le_bytes())]);
+    assert_eq!(leer().unwrap(), None);
+    poner(&[t, (historial, &1u32.to_le_bytes())]);
+    assert!(leer().unwrap().is_some());
+}
+
+#[test]
+#[serial]
+fn lo_vacio_no_cuenta() {
+    aislar();
+    poner(&[]);
+    assert_eq!(leer().unwrap(), None);
+    poner(&[(CF_UNICODETEXT as u32, &utf16(" \r\n"))]);
+    assert_eq!(leer().unwrap(), None);
+}
+
+#[test]
+#[serial]
+fn no_se_escucha_a_si_mismo() {
+    aislar();
+    let (tx, rx) = mpsc::channel();
+    let escucha = escuchar(move |n| tx.send(n).unwrap()).unwrap();
+    poner(&[(CF_UNICODETEXT as u32, &utf16("ajeno"))]);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Nuevo::Texto("ajeno".into()));
+    escribir(&elemento(Tipo::Texto, "propio")).unwrap();
+    assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+    drop(escucha);
+    poner(&[(CF_UNICODETEXT as u32, &utf16("ya no"))]);
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+#[serial]
+fn espera_si_esta_ocupado() {
+    aislar();
+    poner(&[(CF_UNICODETEXT as u32, &utf16("al final"))]);
+    let (tx, rx) = mpsc::channel();
+    let h = std::thread::spawn(move || {
+        aislar();
+        unsafe {
+            assert!(OpenClipboard(std::ptr::null_mut()) != 0);
+            tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+            CloseClipboard();
+        }
+    });
+    rx.recv().unwrap();
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto("al final".into())));
+    h.join().unwrap();
+}

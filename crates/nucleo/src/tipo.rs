@@ -157,16 +157,35 @@ const AUDIO: &[&str] = &["mp3", "wav", "m4a", "ogg", "opus", "flac", "aac", "wma
 
 pub fn clasificar(n: &Nuevo) -> Tipo {
     match n {
-        Nuevo::Texto(t) if es_enlace(t.trim()) => Tipo::Enlace,
-        Nuevo::Texto(t) if es_comando(t.trim()) => Tipo::Comando,
-        Nuevo::Texto(_) => Tipo::Texto,
-        Nuevo::Html { .. } => Tipo::Html,
+        Nuevo::Texto(t) => del_texto(t),
+        Nuevo::Html { html, texto } => match del_texto(texto) {
+            Tipo::Texto if tiene_estructura(html) => Tipo::Html,
+            otro => otro,
+        },
         Nuevo::Imagen { .. } => Tipo::Imagen,
         Nuevo::Archivos(r) => match r.as_slice() {
             [uno] if uno.extension().is_some_and(|e| AUDIO.iter().any(|a| e.eq_ignore_ascii_case(a))) => Tipo::Audio,
             _ => Tipo::Archivo,
         },
     }
+}
+
+fn del_texto(t: &str) -> Tipo {
+    match t.trim() {
+        t if es_enlace(t) => Tipo::Enlace,
+        t if es_comando(t) => Tipo::Comando,
+        _ => Tipo::Texto,
+    }
+}
+
+/// Si el HTML dice algo que el texto plano pierde: tablas, listas, títulos, enlaces…
+fn tiene_estructura(html: &str) -> bool {
+    const ETIQUETAS: &[&str] =
+        &["table", "ul", "ol", "a", "b", "strong", "i", "em", "h1", "h2", "h3", "h4", "h5", "h6", "img", "blockquote"];
+    html.split('<').skip(1).any(|r| {
+        let nombre = r.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+        ETIQUETAS.iter().any(|e| nombre.eq_ignore_ascii_case(e))
+    })
 }
 
 fn es_enlace(t: &str) -> bool {
@@ -243,6 +262,20 @@ mod tests {
         assert_eq!(archivos(&["a.mp3", "b.mp3"]), Tipo::Archivo);
         assert_eq!(clasificar(&Nuevo::Html { html: "<b>a</b>".into(), texto: "a".into() }), Tipo::Html);
         assert_eq!(clasificar(&Nuevo::Imagen { png: vec![], ancho: 1, alto: 1 }), Tipo::Imagen);
+    }
+
+    /// Los navegadores ponen HTML con todo lo que se copia, aunque sea texto corriente.
+    #[test]
+    fn el_html_sin_estructura_cuenta_por_su_texto() {
+        let html = |h: &str, t: &str| clasificar(&Nuevo::Html { html: h.into(), texto: t.into() });
+        let estilo = |t: &str| format!("<meta charset='utf-8'><span style=\"color: red\">{t}</span>");
+        assert_eq!(html(&estilo("cargo test"), "cargo test"), Tipo::Comando);
+        assert_eq!(html(&estilo("https://slint.dev"), "https://slint.dev"), Tipo::Enlace);
+        assert_eq!(html(&estilo("hola a todos"), "hola a todos"), Tipo::Texto);
+        assert_eq!(html("<pre><code>npm run dev</code></pre>", "npm run dev"), Tipo::Comando);
+        for h in ["<TABLE border=1><tr></table>", "<ul><li>a</ul>", "<p>a <strong>b</strong></p>", "<h2>a</h2>"] {
+            assert_eq!(html(h, "a b"), Tipo::Html, "{h}");
+        }
     }
 
     #[test]
