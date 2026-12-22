@@ -185,6 +185,24 @@ fn se_maneja_con_el_teclado() {
     assert_eq!(dicho(), ["cerrar"]);
 
     llega_algo_con_la_ventana_abierta(&ui);
+
+    // Guardar un resultado de la IA abre la hoja de la carpeta: se escribe su nombre, no una búsqueda.
+    g.set_hoja(0);
+    ui.set_pestana(0);
+    y.set_estado(2);
+    slint::platform::update_timers_and_animations();
+    dicho();
+    y.set_estado(0);
+    ui.set_pestana(1);
+    g.set_nombre("".into());
+    g.set_hoja(1);
+    // La hoja se construye al dibujar.
+    v.request_redraw();
+    let mut lienzo = vec![PremultipliedRgbaColor::default(); 364 * 500];
+    v.draw_if_needed(|r| drop(r.render(&mut lienzo, 364)));
+    slint::platform::update_timers_and_animations();
+    tecla("n".into());
+    assert_eq!((g.get_nombre().as_str(), dicho().len()), ("n", 0));
 }
 
 /// Enter y Supr deben actuar sobre lo que el usuario eligió, aunque la lista se mueva.

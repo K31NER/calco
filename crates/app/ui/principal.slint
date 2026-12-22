@@ -81,7 +81,9 @@ export component Principal inherits Window {
     // Mientras se hace algo con un elemento, no se ve nada más.
     property <int> ayuda: Ayuda.estado;
     changed ayuda => {
-        if (self.ayuda == 0) {
+        if (self.ayuda == 0 && Guardados.hoja != 0) {
+            // Se abrió una hoja de Guardados, que ya tiene el foco.
+        } else if (self.ayuda == 0) {
             buscador.focus();
         } else {
             teclas.focus();
