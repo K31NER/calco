@@ -121,8 +121,9 @@ pub fn medidas(filas: &[Fila], d: Diseno, t: Tamano) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Aplica una opción elegida en Ajustes. Falso si no existe.
+/// Aplica una opción elegida en Ajustes. Falso si no existe o ya estaba puesta.
 pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
+    let antes = a.clone();
     match (clave, valor) {
         ("diseno", "lista") => a.diseno = Diseno::Lista,
         ("diseno", "foco") => a.diseno = Diseno::Foco,
@@ -134,6 +135,8 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("tamano", "l") => a.tamano = Tamano::L,
         ("limpieza", "apagar") => a.limpieza = Limpieza::AlApagar,
         ("limpieza", "dia") => a.limpieza = Limpieza::CadaDia,
+        // Volver a pulsarla no debe cambiar los días que ya se eligieron.
+        ("limpieza", "dias") if matches!(a.limpieza, Limpieza::CadaDias(_)) => {}
         ("limpieza", "dias") => a.limpieza = Limpieza::CadaDias(3),
         ("dias", n) => match n.parse::<u8>() {
             Ok(n) => a.limpieza = Limpieza::CadaDias(n.clamp(2, 7)),
@@ -143,7 +146,7 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("atajo", "ctrlaltv") => a.atajo = Some(Atajo::CtrlAltV),
         _ => return false,
     }
-    true
+    *a != antes
 }
 
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
@@ -176,10 +179,16 @@ impl Vista {
         Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default() }
     }
 
-    /// Cambia los elementos que se ven. Conserva cuál está elegido mientras quepa.
+    /// Cambia los elementos que se ven. Sigue elegido el mismo, aunque cambie de sitio; con
+    /// el primero elegido, lo sigue estando el primero.
     pub fn poner(&self, elementos: Vec<Elemento>, ahora: i64) {
+        let elegido = self.ui.upgrade().map_or(0, |ui| ui.get_elegido().max(0) as usize);
+        let id = if elegido > 0 { self.filas.borrow().get(elegido).map(|f| f.id) } else { None };
         *self.filas.borrow_mut() = elementos.iter().map(|e| fila(e, ahora)).collect();
         self.colocar();
+        if let Some(id) = id {
+            self.elegir(id);
+        }
     }
 
     /// Elige un elemento por su id, si se ve.
@@ -316,6 +325,15 @@ mod tests {
             fijado: false,
             copiado: 0,
         }
+    }
+
+    #[test]
+    fn repetir_la_opcion_puesta_no_cambia_nada() {
+        let mut a = Ajustes { limpieza: Limpieza::CadaDias(7), atajo: Some(Atajo::CtrlAltV), ..Default::default() };
+        let antes = a.clone();
+        assert!(!cambiar(&mut a, "limpieza", "dias"), "ya estaba en «Cada varios días»");
+        assert!(!cambiar(&mut a, "atajo", "ctrlaltv"));
+        assert_eq!(a, antes);
     }
 
     #[test]

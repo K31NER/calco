@@ -2,7 +2,11 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use calco_app::ui::{Acciones, Fila, Principal};
+use calco_app::{
+    ui::{Acciones, Fila, Principal},
+    ventana::Vista,
+};
+use calco_nucleo::{Elemento, Tipo};
 use slint::{
     ComponentHandle, ModelRc, SharedString, VecModel,
     platform::{Key, Platform, WindowAdapter, WindowEvent, software_renderer::*},
@@ -104,4 +108,36 @@ fn se_maneja_con_el_teclado() {
 
     tecla(Key::Escape.into());
     assert_eq!(dicho(), ["cerrar"]);
+
+    llega_algo_con_la_ventana_abierta(&ui);
+}
+
+/// Enter y Supr deben actuar sobre lo que el usuario eligió, aunque la lista se mueva.
+fn llega_algo_con_la_ventana_abierta(ui: &Principal) {
+    let lista = |ids: &[i64]| -> Vec<Elemento> {
+        let uno = |&id: &i64| Elemento {
+            id,
+            tipo: Tipo::Texto,
+            texto: format!("elemento {id}"),
+            html: None,
+            imagen: None,
+            miniatura: None,
+            medidas: None,
+            rutas: vec![],
+            fijado: false,
+            copiado: id,
+        };
+        ids.iter().map(uno).collect()
+    };
+    let vista = Vista::nueva(ui);
+    ui.set_elegido(0);
+    vista.poner(lista(&[3, 2, 1]), 0);
+    ui.set_elegido(1);
+    vista.poner(lista(&[4, 3, 2, 1]), 0);
+    assert_eq!(ui.get_elegido(), 2, "sigue elegido el 2");
+    vista.poner(lista(&[4, 3, 1]), 0);
+    assert_eq!(ui.get_elegido(), 2, "si se borra, pasa al siguiente");
+    ui.set_elegido(0);
+    vista.poner(lista(&[5, 4, 3, 1]), 0);
+    assert_eq!(ui.get_elegido(), 0, "sin moverse, manda lo último copiado");
 }

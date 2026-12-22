@@ -76,7 +76,7 @@ registro o se sale. `calco --muestra` abre la ventana con datos de ejemplo.
 - **Rust** con [Slint](https://slint.dev) para la ventana: código nativo, sin navegador.
 - Historial y guardados en **SQLite**.
 - `crates/nucleo` guarda, busca y limpia, sin saber nada de ventanas; `crates/app` habla con Windows.
-- En reposo gasta unos 30 MB, unos 7 de ellos propios, y nada de procesador. Al pulsar el atajo aparece en unos 40 ms;
+- En reposo gasta unos 30 MB, unos 7 de ellos propios, y nada de procesador. Al pulsar el atajo aparece en unos 50 ms;
   la primera vez, en unos 100.
 - Modelos, cuando lleguen, con [ONNX Runtime](https://onnxruntime.ai), [LiteParse](https://github.com/run-llama/liteparse) y el motor
   de [Needle](https://github.com/cactus-compute/needle).

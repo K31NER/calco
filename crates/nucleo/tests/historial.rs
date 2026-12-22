@@ -146,6 +146,43 @@ fn una_base_danada_se_aparta() {
     assert_eq!(textos(&h, ""), ["sigue"]);
 }
 
+/// Un fallo de disco rara vez da en la cabecera: suele tocar las páginas de datos.
+#[test]
+fn una_base_danada_por_dentro_se_aparta() {
+    const PAGINA: usize = 4096;
+    let (d, mut h) = nuevo();
+    for i in 0..300 {
+        h.agregar(texto(&format!("{i} {}", "relleno ".repeat(60))), i).unwrap();
+    }
+    drop(h);
+    let base = d.path().join("calco.db");
+    let mut b = std::fs::read(&base).unwrap();
+    let mitad = b.len() / PAGINA / 2 * PAGINA;
+    b[mitad..mitad + PAGINA].fill(0xAB);
+    std::fs::write(&base, &b).unwrap();
+
+    let (mut h, a) = Historial::abrir(d.path()).unwrap();
+    let Apertura::Recuperada { apartada } = a else { panic!("{a:?}") };
+    assert_eq!(std::fs::read(&apartada).unwrap(), b, "la dañada se conserva tal cual");
+    h.agregar(texto("sigue"), 1).unwrap();
+    assert_eq!(h.borrar_antes_de(2).unwrap(), 1);
+}
+
+/// `cargo test --release -p calco-nucleo -- --ignored`
+#[test]
+#[ignore = "medición: ejecutar con --release"]
+fn abre_rapido_con_5000() {
+    let (d, mut h) = nuevo();
+    for i in 0..5000 {
+        h.agregar(texto(&format!("{i} {}", "docker compose up en el servidor de producción ".repeat(80))), i).unwrap();
+    }
+    drop(h);
+    let mb = std::fs::metadata(d.path().join("calco.db")).unwrap().len() / 1_000_000;
+    let t = Instant::now();
+    Historial::abrir(d.path()).unwrap();
+    println!("abrir una base de {mb} MB: {:?}", t.elapsed());
+}
+
 #[test]
 fn una_base_bloqueada_no_se_aparta() {
     let (d, mut h) = nuevo();

@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, ffi, params};
 use sha2::{Digest, Sha256};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -37,7 +37,7 @@ pub struct Elemento {
 #[derive(Debug, PartialEq)]
 pub enum Apertura {
     Normal,
-    /// La base estaba dañada: se apartó con otro nombre y se empezó una nueva.
+    /// El archivo estaba dañado: se apartó con otro nombre y se empezó uno nuevo.
     Recuperada {
         apartada: PathBuf,
     },
@@ -222,6 +222,11 @@ impl Historial {
 fn conectar(base: &Path) -> rusqlite::Result<Connection> {
     let mut con = Connection::open(base)?;
     con.busy_timeout(Duration::from_secs(1))?;
+    // Al abrir solo se lee la cabecera. Un daño más adentro haría fallar cada operación.
+    let estado: String = con.query_row("PRAGMA quick_check(1)", [], |f| f.get(0))?;
+    if estado != "ok" {
+        return Err(rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CORRUPT), Some(estado)));
+    }
     // secure_delete: lo borrado se sobrescribe, no queda en las páginas libres.
     con.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")?;
     let t = con.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -251,8 +256,8 @@ fn danada(e: &rusqlite::Error) -> bool {
     matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt))
 }
 
-/// Cambia de nombre la base dañada y sus archivos auxiliares, sin pisar otra anterior.
-fn apartar(base: &Path) -> Result<PathBuf> {
+/// Cambia de nombre un archivo dañado y sus auxiliares, sin pisar otro anterior.
+pub(crate) fn apartar(base: &Path) -> Result<PathBuf> {
     let con = |sufijo: &str, n: u32| {
         let mut nombre = base.as_os_str().to_owned();
         nombre.push(sufijo);
@@ -262,10 +267,10 @@ fn apartar(base: &Path) -> Result<PathBuf> {
         PathBuf::from(nombre)
     };
     let n = (1..).find(|n| !con("", *n).exists()).unwrap_or(1);
-    fs::rename(base, con("", n)).context("no se pudo apartar la base dañada")?;
+    fs::rename(base, con("", n)).context("no se pudo apartar el archivo dañado")?;
     for s in ["-wal", "-shm"] {
         if con(s, 0).exists() {
-            fs::rename(con(s, 0), con(s, n)).context("no se pudo apartar la base dañada")?;
+            fs::rename(con(s, 0), con(s, n)).context("no se pudo apartar el archivo dañado")?;
         }
     }
     Ok(con("", n))

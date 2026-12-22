@@ -71,7 +71,7 @@ pub struct App {
 /// Arranca Calco y no vuelve hasta que se cierra.
 pub fn correr(carpeta: PathBuf) -> Result<()> {
     let (historial, apertura) = Historial::abrir(&carpeta)?;
-    let ajustes = Ajustes::leer(&carpeta);
+    let (ajustes, apertura_ajustes) = Ajustes::leer(&carpeta)?;
     ventana::preparar_slint()?;
     let ui = Principal::new()?;
     sistema::quitar_entrada_directa();
@@ -94,7 +94,12 @@ pub fn correr(carpeta: PathBuf) -> Result<()> {
         let nombre = apartada.file_name().unwrap_or_default().to_string_lossy().into_owned();
         app.contar(format!("El historial estaba dañado y se empezó uno nuevo. El anterior sigue en {nombre}"));
     }
+    if let Apertura::Recuperada { apartada } = apertura_ajustes {
+        let nombre = apartada.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        app.contar(format!("Los ajustes estaban dañados: revísalos. Los anteriores siguen en {nombre}"));
+    }
     app.conectar();
+    let _frente = pegar::recordar_frente();
     APP.set(Some(app.clone()));
 
     app.limpiar();
@@ -215,7 +220,12 @@ impl App {
         if self.visible.get() {
             self.ui.invoke_avisar(t.into());
         } else {
-            *self.pendiente.borrow_mut() = Some(t);
+            let mut p = self.pendiente.borrow_mut();
+            match &mut *p {
+                Some(ya) if ya.contains(&t) => {}
+                Some(ya) => *ya = format!("{ya}\n{t}"),
+                None => *p = Some(t),
+            }
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::{
     ptr::null_mut,
+    sync::atomic::{AtomicIsize, Ordering::Relaxed},
     thread,
     time::{Duration, Instant},
 };
@@ -10,7 +11,7 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND},
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     System::Threading::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 /// La ventana que estaba al frente antes de abrir Calco.
@@ -30,14 +31,70 @@ pub enum Resultado {
     SoloCopiado,
 }
 
+/// La última ventana al frente en la que se puede pegar.
+static ULTIMA: AtomicIsize = AtomicIsize::new(0);
+
+/// Dónde pegar: la ventana del frente. Al abrir Calco desde la bandeja, la del frente es la
+/// barra de tareas o una del propio Calco; entonces, la que lo estaba antes.
 pub fn frente() -> Destino {
-    Destino(unsafe { GetForegroundWindow() })
+    let h = unsafe { GetForegroundWindow() };
+    if admite(h) { Destino(h) } else { Destino(ULTIMA.load(Relaxed) as HWND) }
+}
+
+/// Va anotando la ventana del frente mientras no se suelte. Hay que llamarla desde un hilo
+/// que atienda mensajes.
+pub fn recordar_frente() -> Recuerdo {
+    ULTIMA.store(frente().0 as isize, Relaxed);
+    let (e, sin_modulo) = (EVENT_SYSTEM_FOREGROUND, null_mut());
+    Recuerdo(unsafe { SetWinEventHook(e, e, sin_modulo, Some(al_cambiar), 0, 0, WINEVENT_OUTOFCONTEXT) })
+}
+
+pub struct Recuerdo(HWINEVENTHOOK);
+
+impl Drop for Recuerdo {
+    fn drop(&mut self) {
+        unsafe { UnhookWinEvent(self.0) };
+    }
+}
+
+unsafe extern "system" fn al_cambiar(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if admite(h) {
+        ULTIMA.store(h as isize, Relaxed);
+    }
+}
+
+/// Falso para las ventanas de Calco y las de la barra de tareas.
+fn admite(h: HWND) -> bool {
+    let mut clase = [0u16; 64];
+    let mut proceso = 0;
+    let n = unsafe {
+        GetWindowThreadProcessId(h, &mut proceso);
+        GetClassNameW(h, clase.as_mut_ptr(), clase.len() as i32)
+    };
+    let clase = String::from_utf16_lossy(&clase[..n.max(0) as usize]);
+    n > 0 && proceso != std::process::id() && !es_de_la_barra(&clase)
+}
+
+fn es_de_la_barra(clase: &str) -> bool {
+    [
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        // El panel de iconos ocultos, en Windows 11 y en el 10.
+        "TopLevelWindowForOverflowXamlIsland",
+        "NotifyIconOverflowWindow",
+    ]
+    .contains(&clase)
 }
 
 /// Pasa el foco a `d` y envía Ctrl + V. Hay que llamarla con Calco todavía al frente:
 /// Windows solo deja ceder el foco a quien lo tiene.
 pub fn pegar_en(d: Destino) -> Resultado {
-    if d.0.is_null() || unsafe { IsWindow(d.0) } == 0 || es_de_administrador(d.0) || !poner_delante(d.0) {
+    if d.0.is_null()
+        || unsafe { IsWindow(d.0) } == 0
+        || unsafe { IsIconic(d.0) } != 0
+        || es_de_administrador(d.0)
+        || !poner_delante(d.0)
+    {
         return Resultado::SoloCopiado;
     }
     let mut teclas = Vec::new();
