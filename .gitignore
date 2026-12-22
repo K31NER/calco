@@ -1,0 +1,18 @@
+# Compilación
+target/
+*.old
+
+# Documentación y material de desarrollo: solo en este equipo
+/docs/
+/diseno/
+/pruebas/
+.superpowers/
+*.md
+!/README.md
+
+# Modelos y datos locales
+modelos/
+*.onnx
+*.onnx_data
+*.cact
+*.db
