@@ -1,0 +1,127 @@
+//! El proceso de IA de Calco. Vive solo mientras se usa: al cerrarse devuelve toda la memoria.
+
+mod audio;
+mod descarga;
+mod imagen;
+mod texto;
+mod traducir;
+mod transcribir;
+mod voz;
+
+use std::path::PathBuf;
+
+use anyhow::{Result, anyhow};
+use calco_nucleo::ia::{Paquete, Peticion, Respuesta, Transcriptor};
+use ort::session::Session;
+
+/// Los motores ya cargados. Cada uno se carga la primera vez que se usa.
+pub struct Taller {
+    modelos: PathBuf,
+    /// La carpeta del usuario, donde puede haber modelos ya descargados.
+    usuario: Option<PathBuf>,
+    ocria: Option<ocria::OcriaEngine>,
+    whistle: Option<transcribir::Whistle>,
+    cohere: Option<transcribir::Cohere>,
+    versor: Option<traducir::Versor>,
+    supertonic: Option<voz::Supertonic>,
+}
+
+type Avance<'a> = &'a mut dyn FnMut(f32);
+
+impl Taller {
+    pub fn nuevo(modelos: PathBuf, usuario: Option<PathBuf>) -> Taller {
+        Taller { modelos, usuario, ocria: None, whistle: None, cohere: None, versor: None, supertonic: None }
+    }
+
+    pub fn atender(&mut self, p: Peticion, adjunto: &[u8], avance: Avance) -> Respuesta {
+        match self.hacer(p, adjunto, avance) {
+            Ok(Some(t)) => Respuesta::Texto(t),
+            Ok(None) => Respuesta::Hecho,
+            Err(e) => Respuesta::Fallo(format!("{e:#}")),
+        }
+    }
+
+    fn hacer(&mut self, p: Peticion, adjunto: &[u8], avance: Avance) -> Result<Option<String>> {
+        if let Peticion::Bajar { paquetes } = &p {
+            descarga::bajar(paquetes, &self.modelos, self.usuario.as_deref(), avance)?;
+            return Ok(None);
+        }
+        if let Some(falta) = p.paquetes().iter().find(|q| !q.faltan(&self.modelos).is_empty()) {
+            return Err(anyhow!("falta descargar {}", falta.nombre()));
+        }
+        Ok(match p {
+            Peticion::SacarTexto => {
+                let (motor, dir) = (self.motor(), self.carpeta(Paquete::Ocria));
+                let m = cargar(&mut self.ocria, || {
+                    Ok(ocria::OcriaEngine::load(&dir, Some(&motor), ocria::OcriaOptions::default())?)
+                })?;
+                Some(imagen::leer(m, adjunto)?)
+            }
+            Peticion::Transcribir { ruta, con } => {
+                let pcm = audio::leer(&ruta)?;
+                let dir = self.carpeta(Paquete::Whistle);
+                let w = cargar(&mut self.whistle, || transcribir::Whistle::abrir(&dir))?;
+                Some(match con {
+                    Transcriptor::Whistle => w.transcribir(&pcm, avance)?,
+                    Transcriptor::Cohere => {
+                        let idioma = w.idioma(&pcm)?;
+                        self.runtime()?;
+                        let dir = self.carpeta(Paquete::Cohere);
+                        cargar(&mut self.cohere, || transcribir::Cohere::abrir(&dir))?
+                            .transcribir(&pcm, &idioma, avance)?
+                    }
+                })
+            }
+            Peticion::Traducir { texto } => {
+                self.runtime()?;
+                let dir = self.carpeta(Paquete::Versor);
+                Some(cargar(&mut self.versor, || traducir::Versor::abrir(&dir))?.traducir(&texto, avance)?)
+            }
+            Peticion::Escuchar { texto, con: calco_nucleo::ia::Voz::Windows } => {
+                voz::windows(&texto)?;
+                None
+            }
+            Peticion::Escuchar { texto, con: calco_nucleo::ia::Voz::Supertonic } => {
+                self.runtime()?;
+                let dir = self.carpeta(Paquete::Supertonic);
+                cargar(&mut self.supertonic, || voz::Supertonic::abrir(&dir))?.leer(&texto)?;
+                None
+            }
+            Peticion::Bajar { .. } => None,
+        })
+    }
+
+    fn carpeta(&self, p: Paquete) -> PathBuf {
+        p.carpeta(&self.modelos)
+    }
+
+    fn motor(&self) -> PathBuf {
+        self.carpeta(Paquete::Motor).join("onnxruntime.dll")
+    }
+
+    fn runtime(&self) -> Result<()> {
+        Ok(ocria::init_runtime(Some(&self.motor()), 0)?)
+    }
+}
+
+fn cargar<T>(sitio: &mut Option<T>, abrir: impl FnOnce() -> Result<T>) -> Result<&mut T> {
+    if sitio.is_none() {
+        *sitio = Some(abrir()?);
+    }
+    Ok(sitio.as_mut().expect("recién puesto"))
+}
+
+/// Un modelo ONNX en el procesador, con los hilos que comparten todos.
+fn sesion(ruta: &std::path::Path) -> Result<Session> {
+    let env = ocria::environment().ok_or_else(|| anyhow!("ONNX Runtime no está cargado"))?;
+    let mal = |e: ort::Error| anyhow!("{}: {e}", ruta.display());
+    let cpu = ort::ep::CPU::default().with_arena_allocator(false).build();
+    Session::builder(env)
+        .map_err(mal)?
+        .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+        .map_err(|e| mal(e.into()))?
+        .with_execution_providers([cpu])
+        .map_err(|e| mal(e.into()))?
+        .commit_from_file(ruta)
+        .map_err(mal)
+}

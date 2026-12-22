@@ -4,6 +4,7 @@ mod ajustes;
 mod archivo;
 mod guardados;
 mod historial;
+pub mod ia;
 mod limpieza;
 mod tipo;
 

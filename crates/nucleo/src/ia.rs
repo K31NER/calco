@@ -1,0 +1,254 @@
+//! Lo que se dicen Calco y su proceso de IA, y los modelos que hacen falta.
+//!
+//! Cada mensaje es una línea de JSON. Una petición puede llevar detrás una imagen.
+
+use std::{
+    io::{self, BufRead, Write},
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Transcriptor {
+    #[default]
+    Whistle,
+    Cohere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Voz {
+    #[default]
+    Windows,
+    Supertonic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Peticion {
+    /// La imagen va detrás, en PNG.
+    SacarTexto,
+    Transcribir {
+        ruta: PathBuf,
+        con: Transcriptor,
+    },
+    Traducir {
+        texto: String,
+    },
+    /// Termina cuando deja de sonar.
+    Escuchar {
+        texto: String,
+        con: Voz,
+    },
+    Bajar {
+        paquetes: Vec<Paquete>,
+    },
+}
+
+impl Peticion {
+    /// Los modelos que necesita.
+    pub fn paquetes(&self) -> &[Paquete] {
+        use Paquete::*;
+        match self {
+            Peticion::SacarTexto => &[Motor, Ocria],
+            Peticion::Transcribir { con: Transcriptor::Whistle, .. } => &[Whistle],
+            // Whistle reconoce el idioma, que Cohere necesita saber.
+            Peticion::Transcribir { con: Transcriptor::Cohere, .. } => &[Motor, Whistle, Cohere],
+            Peticion::Traducir { .. } => &[Motor, Versor],
+            Peticion::Escuchar { con: Voz::Windows, .. } => &[],
+            Peticion::Escuchar { con: Voz::Supertonic, .. } => &[Motor, Supertonic],
+            Peticion::Bajar { paquetes } => paquetes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Respuesta {
+    /// De 0 a 1.
+    Avance(f32),
+    /// El resultado. Es lo último.
+    Texto(String),
+    /// Terminó y no hay nada que enseñar.
+    Hecho,
+    Fallo(String),
+}
+
+/// Lo que cabe en una imagen de petición; evita reservar memoria por un número absurdo.
+const MAX_ADJUNTO: u64 = 256 << 20;
+
+#[derive(Serialize, Deserialize)]
+struct Sobre<T> {
+    mensaje: T,
+    #[serde(default)]
+    adjunto: u64,
+}
+
+pub fn enviar<T: Serialize>(a: &mut impl Write, mensaje: &T, adjunto: &[u8]) -> io::Result<()> {
+    let mut linea = serde_json::to_vec(&Sobre { mensaje, adjunto: adjunto.len() as u64 })?;
+    linea.push(b'\n');
+    a.write_all(&linea)?;
+    a.write_all(adjunto)?;
+    a.flush()
+}
+
+/// El siguiente mensaje, o `None` si se cerró el otro lado.
+pub fn recibir<T: DeserializeOwned>(de: &mut impl BufRead) -> io::Result<Option<(T, Vec<u8>)>> {
+    let mut linea = Vec::new();
+    if de.read_until(b'\n', &mut linea)? == 0 {
+        return Ok(None);
+    }
+    let sobre: Sobre<T> = serde_json::from_slice(&linea)?;
+    if sobre.adjunto > MAX_ADJUNTO {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "adjunto demasiado grande"));
+    }
+    let mut adjunto = vec![0; sobre.adjunto as usize];
+    de.read_exact(&mut adjunto)?;
+    Ok(Some((sobre.mensaje, adjunto)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Paquete {
+    /// ONNX Runtime, que usan todos menos Whistle.
+    Motor,
+    Ocria,
+    Whistle,
+    Versor,
+    Cohere,
+    Supertonic,
+}
+
+/// Un archivo de un modelo. La revisión es fija y se comprueba la huella.
+#[derive(Debug)]
+pub struct Archivo {
+    pub nombre: &'static str,
+    pub url: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+    /// Si lo que se baja es un ZIP: su ruta dentro, y el tamaño y la huella del ZIP.
+    pub en_zip: Option<(&'static str, u64, &'static str)>,
+    /// Dónde puede estar ya en este equipo, desde la carpeta del usuario. `*` es cualquier carpeta.
+    pub local: &'static [&'static str],
+    /// Con qué procesadores hace falta: con VNNI, sin él o (`None`) siempre.
+    pub vnni: Option<bool>,
+}
+
+impl Archivo {
+    /// Lo que hay que descargar.
+    pub fn descarga(&self) -> u64 {
+        self.en_zip.map_or(self.bytes, |z| z.1)
+    }
+
+    fn sirve(&self) -> bool {
+        self.vnni.is_none_or(|v| v == tiene_vnni())
+    }
+}
+
+/// Las instrucciones que necesita la variante rápida de OCRia.
+fn tiene_vnni() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx512vnni") || is_x86_feature_detected!("avxvnni");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
+
+impl Paquete {
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Paquete::Motor => "ONNX Runtime",
+            Paquete::Ocria => "OCRia-nano 1.5",
+            Paquete::Whistle => "Whistle",
+            Paquete::Versor => "VersorMT-EU10",
+            Paquete::Cohere => "Cohere Transcribe 2.0 Nano",
+            Paquete::Supertonic => "Supertonic 3",
+        }
+    }
+
+    pub fn carpeta(self, modelos: &Path) -> PathBuf {
+        modelos.join(match self {
+            Paquete::Motor => "motor",
+            Paquete::Ocria => "ocria",
+            Paquete::Whistle => "whistle",
+            Paquete::Versor => "versormt",
+            Paquete::Cohere => "cohere",
+            Paquete::Supertonic => "supertonic",
+        })
+    }
+
+    /// Los archivos que hacen falta en este equipo.
+    pub fn archivos(self) -> impl Iterator<Item = &'static Archivo> {
+        tabla::de(self).iter().filter(|a| a.sirve())
+    }
+
+    /// Los que todavía no están. La huella se comprueba al bajarlos; aquí basta el tamaño.
+    pub fn faltan(self, modelos: &Path) -> Vec<&'static Archivo> {
+        let c = self.carpeta(modelos);
+        self.archivos().filter(|a| c.join(a.nombre).metadata().map_or(true, |m| m.len() != a.bytes)).collect()
+    }
+}
+
+#[path = "modelos.rs"]
+mod tabla;
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, io::BufReader};
+
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn los_mensajes_van_y_vuelven() {
+        let mut cable = Vec::new();
+        let t = Peticion::Traducir { texto: "dos\nlíneas".into() };
+        enviar(&mut cable, &Peticion::SacarTexto, b"\n{png}\n").unwrap();
+        enviar(&mut cable, &t, &[]).unwrap();
+        let mut de = BufReader::with_capacity(3, &cable[..]);
+        assert_eq!(recibir(&mut de).unwrap(), Some((Peticion::SacarTexto, b"\n{png}\n".to_vec())));
+        assert_eq!(recibir(&mut de).unwrap(), Some((t, Vec::new())));
+        assert_eq!(recibir::<Peticion>(&mut de).unwrap(), None);
+    }
+
+    #[test]
+    fn un_mensaje_cortado_o_absurdo_es_un_error() {
+        for malo in [
+            &b"{\"mensaje\":\"SacarTexto\",\"adjunto\":9}\nabc"[..],
+            b"{\"mensaje\":\"SacarTexto\",\"adjunto\":99999999999999}\n",
+            b"hola\n",
+        ] {
+            assert!(recibir::<Peticion>(&mut BufReader::new(malo)).is_err());
+        }
+    }
+
+    #[test]
+    fn la_tabla_de_modelos_esta_completa() {
+        use Paquete::*;
+        for p in [Motor, Ocria, Whistle, Versor, Cohere, Supertonic] {
+            assert!(p.archivos().count() > 0);
+            for a in tabla::de(p) {
+                let huellas = [Some(a.sha256), a.en_zip.map(|z| z.2)];
+                assert!(
+                    huellas.into_iter().flatten().all(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())),
+                    "{}",
+                    a.nombre
+                );
+                assert!(a.url.starts_with("https://") && !a.url.contains("/main/"), "{}: revisión fija", a.nombre);
+                assert!(a.bytes > 0 && !a.nombre.contains(['/', '\\']), "{}", a.nombre);
+            }
+        }
+        // En cada equipo, una sola variante de cada reconocedor.
+        assert_eq!(Ocria.archivos().filter(|a| a.nombre.starts_with("rec_latin") && a.vnni.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn sabe_que_falta() {
+        let d = TempDir::new().unwrap();
+        let total = Paquete::Whistle.archivos().count();
+        assert_eq!(Paquete::Whistle.faltan(d.path()).len(), total);
+        let a = Paquete::Whistle.archivos().next().unwrap();
+        let c = Paquete::Whistle.carpeta(d.path());
+        fs::create_dir_all(&c).unwrap();
+        fs::write(c.join(a.nombre), "a medias").unwrap();
+        assert_eq!(Paquete::Whistle.faltan(d.path()).len(), total);
+        fs::File::create(c.join(a.nombre)).unwrap().set_len(a.bytes).unwrap();
+        assert_eq!(Paquete::Whistle.faltan(d.path()).len(), total - 1);
+    }
+}

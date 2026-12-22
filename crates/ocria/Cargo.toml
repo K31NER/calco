@@ -1,0 +1,17 @@
+[package]
+name = "ocria"
+description = "El motor OCRia-nano de LiteParse, sin el resto de la biblioteca"
+version = "2.26.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/run-llama/liteparse"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "half"] }
+serde_json = "1"
+thiserror = "2"
+unicode-bidi = "0.3.18"
+
+# Código de otros: se deja como vino.
+[lints.clippy]
+all = "allow"
