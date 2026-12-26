@@ -111,6 +111,8 @@ ISCC.exe instalador\calco.iss
 
 Each one is downloaded the first time you use it, after telling you its size, or copied if another program already had it.
 All of them except Whistle and the Windows voices share ONNX Runtime, another 15 MB.
+ONNX Runtime needs the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), which many PCs already have. If those functions fail on a fresh
+Windows install, install it. The rest of Calco works without it.
 
 Calco reads MP3, M4A, WAV, FLAC, AAC, WMA, OGG and OPUS audio (WhatsApp voice notes). VersorMT translates ordinary
 sentences well but struggles with single words and technical jargon. That is why you see the result before pasting it, and

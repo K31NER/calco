@@ -29,8 +29,6 @@ jobs:
         shell: pwsh
     env:
       CARGO_TERM_COLOR: always
-      # El runtime de Visual C++ va dentro: vcruntime140.dll no viene con Windows.
-      RUSTFLAGS: -C target-feature=+crt-static
       # Vacía si no se publica.
       ETIQUETA: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
@@ -74,6 +72,24 @@ jobs:
 
       - name: Compilar
         run: cargo build --release --workspace --locked
+
+      # El runtime de Visual C++ va dentro (.cargo/config.toml): un Windows limpio no lo trae.
+      # dumpbin lee la tabla de importaciones, también las diferidas.
+      - name: Sin runtime de Visual C++
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          if (-not $dumpbin) { throw 'No está dumpbin.exe' }
+          $mal = foreach ($exe in 'calco.exe', 'calco-ia.exe') {
+            $sale = & $dumpbin /nologo /dependents "target\release\$exe"
+            if ($LASTEXITCODE) { throw "dumpbin no pudo leer $exe" }
+            $dll = @($sale | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() })
+            # Todo .exe importa kernel32: si no sale, no se ha leído bien la tabla.
+            if ($dll -notcontains 'kernel32.dll') { throw "No se entienden las importaciones de $exe" }
+            Write-Host "${exe}: $($dll -join ', ')"
+            $dll -match '^(vcruntime|msvcp)140.*\.dll$' | ForEach-Object { "$exe -> $_" }
+          }
+          if ($mal) { throw "Dependen del runtime de Visual C++: $($mal -join '; ')" }
 
       # calco.iss pide Inno Setup 7 y windows-latest trae la 6. La huella es la que publican
       # GitHub y el archivo .issig de la propia release.

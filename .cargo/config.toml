@@ -1,0 +1,4 @@
+# El runtime de Visual C++ va dentro de los .exe: vcruntime140.dll no viene con Windows.
+# Ojo: si existe la variable de entorno RUSTFLAGS, sustituye a esto en vez de sumarse.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
