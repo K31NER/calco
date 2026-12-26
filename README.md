@@ -1,137 +1,170 @@
 <p align="center">
-  <img src="assets/icono.png" width="112" alt="Logo de Calco">
+  <img src="assets/icono.png" width="112" alt="Calco logo">
 </p>
 
 <h1 align="center">Calco</h1>
 
-<p align="center">Portapapeles nativo para Windows: ligero, al instante y con tus comandos siempre a mano.</p>
+<p align="center">A native clipboard manager for Windows: light, instant, and with your commands always at hand.</p>
 
-Reemplazo del portapapeles de **Win + V** para Windows 11: una ventana pequeña con lo que has copiado, tus textos
-guardados en carpetas y nada más. Sin emojis, GIF ni símbolos. Según lo que copies puede sacar el texto de una
-imagen, transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo en tu equipo**.
+<p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
 
-> **En desarrollo.** Ya funciona todo lo de abajo.
+<p align="center">
+  <a href="https://github.com/K31NER/calco/releases/latest"><img src="https://img.shields.io/github/v/release/K31NER/calco?style=flat" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat" alt="MIT license"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat" alt="Platform: Windows 11"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat" alt="Made with Rust"></a>
+</p>
 
-![Calco: lo copiado, los guardados, una traducción y el conversor](assets/captura.png)
+Calco replaces the **Win + V** clipboard on Windows 11 with a small window that shows what you have copied, the texts you
+keep in folders, and nothing else. No emojis, GIFs or symbols. Depending on what you copy, it can pull the text out of an
+image, transcribe audio, translate, read aloud or convert the file, **all on your own PC**.
 
-## Qué hace
+![Calco: copied items, saved folders, a translation and the converter](assets/captura.png)
 
-- **Copiado**: texto, enlaces, HTML, imágenes y archivos, con buscador que no distingue tildes ni mayúsculas. Se maneja
-  entero con el teclado o con el ratón, y se pueden fijar elementos.
-- **Guardados**: carpetas y subcarpetas con su nombre, color e icono (Python, Rust, Docker…) para los comandos y textos
-  que se olvidan. No caducan nunca.
-- **Ver y oír**: al pulsar la miniatura, la imagen se abre en una ventana que se puede mover, y desde ahí a pantalla
-  completa. Los audios suenan en la misma lista, y se puede saltar a cualquier punto.
-- **De la web**: «Copiar imagen» funciona tal cual. Si copias la dirección de una imagen o de un audio, un botón lo trae
-  a la carpeta Calco de Descargas. Calco no se conecta a nada hasta que lo pulsas.
-- **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
-  Corre en un proceso aparte que arranca al usarla y se cierra a los 2, 5 o 15 minutos, con lo que devuelve toda la memoria.
-- **Quitar el fondo** de una imagen, sin internet. Los logos y textos sobre fondo liso se recortan por color; las fotos, con
-  un modelo pequeño que va bien si hay un motivo claro y falla en escenas confusas.
-- **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
-  se instala aparte. Lo convertido queda copiado y se guarda en Calco (la lista y `Descargas\Calco`), en el Escritorio o en
-  la carpeta que elijas. Si esa carpeta desaparece, se vuelve a guardar en Calco.
-- **Limpieza automática**: al apagar el equipo, cada día o cada varios días, hasta una semana. Lo fijado no se borra.
-- **Arranca con Windows**, solo para tu usuario y sin permisos de administrador. Se puede quitar en Ajustes.
-- **Dos diseños**, Lista y Foco, en tema claro u oscuro y tres tamaños.
-- **Win + V** o Ctrl + Alt + V, sin tocar la configuración de Windows: al cerrar Calco, Win + V vuelve a
-  ser el de Windows.
-- **Privado**: no registra lo que las aplicaciones marcan como confidencial, como hacen los gestores de contraseñas.
-  Lo demás se guarda sin cifrar en `%APPDATA%\Calco`.
+> **Status:** Calco is young and still changing. Everything described here already works, but it has only been tested on
+> one PC. The interface and the installer are in Spanish only.
 
-## Modelos
+## Features
 
-| Función | Modelo | Tamaño |
-|---|---|---|
-| Imagen a texto | [OCRia-nano 1.5](https://huggingface.co/llamaindex/OCRia-nano) | 29 MB |
-| Audio a texto | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB |
-| Audio a texto (opcional) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | unos 370 MB |
-| Traducir | [VersorMT-EU10](https://huggingface.co/software-mansion/versorMT-EU10) | unos 140 MB |
-| Quitar el fondo | [U-2-Netp](https://huggingface.co/BritishWerewolf/U-2-Netp) | 5 MB |
-| Texto a voz | Voces de Windows | 0 MB |
-| Texto a voz (opcional) | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) | unos 400 MB |
+- **Copied** (*Copiado*): text, links, HTML, images and files, with a search that ignores accents and case. You can do
+  everything with the keyboard or with the mouse, and pin the items you want to keep.
+- **Saved** (*Guardados*): folders and subfolders with their own name, color and icon (Python, Rust, Docker…) for the
+  commands and texts you keep forgetting. They never expire.
+- **View and listen**: click a thumbnail to open the image in a window you can move, and go full screen from there. Audio
+  plays right in the list, and you can jump to any point.
+- **From the web**: your browser's "Copy image" just works. If you copy the address of an image or an audio file, a button
+  (*Traer imagen* or *Traer audio*) saves it to the Calco folder in Downloads. Calco does not open that address until you
+  click it.
+- **AI on your PC**: extracts the text from an image, transcribes audio, translates between Spanish and English, and reads
+  aloud. It runs in a separate process that starts when you use it and closes after 2, 5 or 15 minutes, giving all of its
+  memory back.
+- **Background removal**, offline once its model is downloaded. Logos and text on a plain background are cut out by color;
+  photos use a small model that does well with a clear subject and fails on cluttered scenes.
+- **Converter**: images, audio, HTML and documents to other formats with [Filee](https://github.com/KnifeLemon/Filee),
+  which is installed separately. The result is copied for you and saved in Calco (the list and `Downloads\Calco`), on the
+  Desktop or in a folder of your choice. If that folder disappears, files go back to Calco.
+- **Automatic cleanup**: when you shut down, every day or every few days, up to a week. Pinned items are never deleted.
+- **Starts with Windows**, for your user only and without administrator rights. You can turn it off in Settings (*Ajustes*).
+- **Two layouts**, List (*Lista*) and Focus (*Foco*), in light or dark theme and three sizes.
+- **Win + V** or Ctrl + Alt + V, without touching your Windows settings: when you close Calco, Win + V goes back to
+  Windows.
+- **Private**: it does not record what apps mark as confidential, as password managers do. Everything else is stored
+  unencrypted in `%APPDATA%\Calco`.
 
-Cada uno se descarga la primera vez que se usa, avisando antes del tamaño, o se copia si otro programa ya lo tenía. Todos
-menos Whistle y las voces de Windows comparten ONNX Runtime, otros 15 MB.
+## Install
 
-Se leen audios MP3, M4A, WAV, FLAC, AAC, WMA, OGG y OPUS (las notas de voz de WhatsApp). VersorMT traduce bien frases
-normales, pero falla con palabras sueltas y jerga técnica: por eso el resultado se enseña antes de pegarlo, y los
-comandos no se traducen.
+1. Download `Calco-<version>-instalador.exe` from the [latest release](https://github.com/K31NER/calco/releases/latest).
+2. Open it. Calco is installed for your user only, without administrator rights, and appears in the Start menu.
+3. The first time, choose which shortcut opens it: Win + V or Ctrl + Alt + V.
 
-## Cuánto ocupa y consume
+It needs 64-bit Windows 11. The installer is not signed, so SmartScreen may warn you the first time: click **More info**
+and then **Run anyway** if you trust the source.
 
-| En disco | Tamaño |
-|---|---|
-| Calco (`calco.exe` y `calco-ia.exe`) | 31 MB |
-| Con los modelos de leer imágenes, transcribir, traducir y quitar el fondo | unos 240 MB |
-| Filee, aparte y opcional | 402 MB |
+To update, open the new installer. When you uninstall, it asks whether to delete your history and saved texts too.
 
-| Al usarlo | Memoria máxima | Tiempo |
-|---|---|---|
-| En reposo | 25 a 32 MB | sin gasto de procesador |
-| Imagen abierta | 44 MB | |
-| Oír un audio | 33 MB más | |
-| Transcribir 10 s de audio | 66 MB más | 1,9 s |
-| Sacar el texto de una captura | 204 MB más | 0,5 a 1,1 s |
-| Quitar el fondo de una foto | 321 MB más | 0,2 a 0,4 s |
-| Traducir una frase | 309 MB más | 0,1 a 1,7 s |
+After that, Calco lives in the icon next to the clock. Right-click it to pause recording (*Pausar el registro*) or to quit
+(*Salir*).
 
-Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del proceso de la IA, que se cierra solo.
+### Build from source
 
-## Atajos
-
-| Atajo | Qué hace |
-|---|---|
-| Win + V | Abrir o cerrar Calco (configurable) |
-| ↑ / ↓ | Moverse por la lista |
-| Enter o doble clic | Pegar |
-| Escribir | Buscar |
-| Tab | Ir a los botones |
-| Ctrl + P | Fijar |
-| Supr | Borrar el elemento |
-| Enter o F11, con una imagen abierta | Pantalla completa |
-| Esc | Cerrar |
-
-## Instalar
-
-Descarga `Calco-0.2.1-instalador.exe` de [Releases](https://github.com/K31NER/calco/releases) y ábrelo. Se instala solo para
-tu usuario, sin permisos de administrador, y aparece en el menú Inicio; para actualizar, se abre el instalador nuevo. Al
-desinstalarlo pregunta si borrar también tu historial y tus guardados. No está firmado, así que Windows puede avisar la
-primera vez.
-
-## Compilarlo
+You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools:
 
 ```powershell
 cargo build --release --workspace
 .\target\release\calco.exe
 ```
 
-El instalador se hace con [Inno Setup](https://jrsoftware.org/isinfo.php): ver `instalador/calco.iss`.
+The installer also needs Python and [Inno Setup 7](https://jrsoftware.org/isinfo.php) (`ISCC.exe` in your `PATH`):
 
-La primera vez pregunta qué atajo usar. Después vive en el icono junto al reloj: con el botón derecho se pausa el
-registro o se sale. `calco --muestra` abre la ventana con datos de ejemplo.
+```powershell
+python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
+ISCC.exe instalador\calco.iss
+```
 
-## Cómo está hecho
+`calco --muestra` opens the window with sample data. Run the tests with `cargo test --workspace`.
 
-- **Rust** con [Slint](https://slint.dev) para la ventana: código nativo, sin navegador.
-- Historial en **SQLite**; guardados en un JSON con copia diaria.
-- `crates/nucleo` guarda, busca y limpia, sin saber nada de ventanas; `crates/app` habla con Windows; `crates/ia` es el
-  proceso de los modelos.
-- En reposo gasta unos 30 MB, unos 7 de ellos propios, y nada de procesador. Al pulsar el atajo aparece en unos 50 ms;
-  la primera vez, en unos 100.
-- Modelos con [ONNX Runtime](https://onnxruntime.ai) y el motor de [Needle](https://github.com/cactus-compute/needle).
-  `crates/ocria` es el lector de imágenes de [LiteParse](https://github.com/run-llama/liteparse) (Apache 2.0), sin el resto.
-- Iconos de [Lucide](https://lucide.dev) y [Simple Icons](https://simpleicons.org).
+## Shortcuts
 
-## Créditos
+| Shortcut | Action |
+|---|---|
+| Win + V | Open or close Calco (configurable) |
+| ↑ / ↓ | Move through the list |
+| Enter or double-click | Paste |
+| Type | Search |
+| Tab | Go to the buttons |
+| Ctrl + P | Pin |
+| Delete | Delete the item |
+| Enter or F11, with an image open | Full screen |
+| Esc | Close |
 
-- Built with versorMT-EU10 by Software Mansion S.A. ([ai.swmansion.com](https://ai.swmansion.com)).
+## Models
 
-Pruebas: `cargo test --workspace`.
+| Task | Model | Size | License |
+|---|---|---|---|
+| Image to text | [OCRia-nano 1.5](https://huggingface.co/llamaindex/OCRia-nano) | 29 MB | [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE) |
+| Audio to text | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB | Apache 2.0 |
+| Audio to text (optional) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | about 370 MB | Apache 2.0 |
+| Translation | [VersorMT-EU10](https://huggingface.co/software-mansion/versorMT-EU10) | about 140 MB | [Software Mansion AI](https://huggingface.co/software-mansion/versorMT-EU10/blob/main/LICENSE) |
+| Background removal | [U-2-Netp](https://huggingface.co/BritishWerewolf/U-2-Netp) | 5 MB | Apache 2.0 |
+| Text to speech | Windows voices | 0 MB | |
+| Text to speech (optional) | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) | about 400 MB | [OpenRAIL](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
 
-## Licencia
+Each one is downloaded the first time you use it, after telling you its size, or copied if another program already had it.
+All of them except Whistle and the Windows voices share ONNX Runtime, another 15 MB.
 
-Calco es de código abierto con licencia [MIT](LICENSE). Lo que usa conserva la suya: `crates/ocria` es Apache 2.0, y los
-modelos, que se descargan aparte, tienen sus propias condiciones.
+Calco reads MP3, M4A, WAV, FLAC, AAC, WMA, OGG and OPUS audio (WhatsApp voice notes). VersorMT translates ordinary
+sentences well but struggles with single words and technical jargon. That is why you see the result before pasting it, and
+why commands are not translated.
+
+## Size and resource use
+
+| On disk | Size |
+|---|---|
+| Calco (`calco.exe` and `calco-ia.exe`) | 31 MB |
+| With the models for reading images, transcribing, translating and removing backgrounds | about 240 MB |
+| Filee, separate and optional | 402 MB |
+
+| In use | Peak memory | Time |
+|---|---|---|
+| Idle | 25 to 32 MB | no CPU use |
+| Image open | 44 MB | |
+| Playing audio | 33 MB more | |
+| Transcribing 10 s of audio | 66 MB more | 1.9 s |
+| Extracting the text from a screenshot | 204 MB more | 0.5 to 1.1 s |
+| Removing the background from a photo | 321 MB more | 0.2 to 0.4 s |
+| Translating a sentence | 309 MB more | 0.1 to 1.7 s |
+
+Measured on December 22, 2026 on a single PC. Figures marked "more" belong to the AI process, which closes on its own.
+
+## How it is built
+
+- **Rust** with [Slint](https://slint.dev) for the window: native code, no browser.
+- History in **SQLite**; saved texts in a JSON file with a daily backup.
+- When idle it uses about 30 MB, some 7 of them its own, and no CPU. The window appears about 50 ms after you press the
+  shortcut, or about 100 the first time.
+- Models run on [ONNX Runtime](https://onnxruntime.ai) and the [Needle](https://github.com/cactus-compute/needle) engine.
+
+| Folder | Contents |
+|---|---|
+| `crates/nucleo` | Storing, searching and cleaning up, with no knowledge of windows |
+| `crates/app` | `calco.exe`: the interface and everything that talks to Windows |
+| `crates/ia` | `calco-ia.exe`: the process that runs the models |
+| `crates/ocria` | The image reader from [LiteParse](https://github.com/run-llama/liteparse) (Apache 2.0), without the rest |
+| `instalador` | Inno Setup script and third-party licenses |
+
+## Credits
+
+- Built with versorMT-EU10 by Software Mansion S.A. ([ai.swmansion.com](https://ai.swmansion.com)). Calco uses the
+  [ONNX conversion](https://huggingface.co/onnx-community/versorMT-EU10-ONNX) by onnx-community, a modified version that
+  Software Mansion neither provides nor endorses.
+- Image reading uses [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano) and code from
+  [LiteParse](https://github.com/run-llama/liteparse), both by LlamaIndex.
+- Icons from [Lucide](https://lucide.dev) and [Simple Icons](https://simpleicons.org).
+
+## License
+
+Calco is open source under the [MIT](LICENSE) license. What it uses keeps its own: `crates/ocria` is Apache 2.0, and the
+models, which are downloaded separately, have their own terms. Check them before using Calco at work: OCRia-nano and
+VersorMT-EU10 restrict commercial use by organizations above certain revenue or funding limits.
 
 <a href="https://slint.dev"><img alt="#MadeWithSlint" src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" height="60"></a>

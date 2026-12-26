@@ -9,6 +9,7 @@ target/
 .superpowers/
 *.md
 !/README.md
+!/README.es.md
 
 # Modelos y datos locales
 modelos/

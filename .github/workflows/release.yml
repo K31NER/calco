@@ -1,0 +1,127 @@
+name: release
+
+# Con una etiqueta vX.Y.Z compila, prueba y publica el instalador de Windows.
+# A mano y sin etiqueta solo deja el artefacto. A mano y con una etiqueta que ya tiene
+# release, reemplaza sus archivos.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta existente que compilar y publicar (vacío: solo artefacto)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+      # El runtime de Visual C++ va dentro: vcruntime140.dll no viene con Windows.
+      RUSTFLAGS: -C target-feature=+crt-static
+      # Vacía si no se publica.
+      ETIQUETA: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Versión
+        run: |
+          $datos = cargo metadata --no-deps --locked --format-version 1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (($datos | ConvertFrom-Json).packages | Where-Object name -eq 'calco').version
+          if (-not $version) { throw 'No se encontró la versión de calco' }
+          if ($env:ETIQUETA -and $env:ETIQUETA -cne "v$version") {
+            throw "La etiqueta $env:ETIQUETA no coincide con la versión $version de Cargo.toml"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      # calco-ia se enlaza con Media Foundation, que en Windows Server es opcional: si
+      # faltara, sus pruebas ni arrancarían.
+      - name: Media Foundation
+        run: |
+          $faltan = 'mfplat.dll', 'mfreadwrite.dll' | Where-Object { -not (Test-Path "$env:SystemRoot\System32\$_") }
+          if ($faltan) {
+            $r = Install-WindowsFeature Server-Media-Foundation
+            if (-not $r.Success) { throw 'No se pudo instalar Media Foundation' }
+          }
+
+      # Fuera, solo dos pruebas: reproducen un audio de verdad y el runner no tiene
+      # dispositivo de sonido. Las que piden modelos o Filee ya llevan #[ignore].
+      - name: Pruebas
+        timeout-minutes: 35
+        run: >-
+          cargo test --workspace --locked --
+          --skip sonido::tests::suena_entero_y_dice_por_donde_va
+          --skip sonido::tests::empieza_donde_se_le_dice
+
+      - name: Compilar
+        run: cargo build --release --workspace --locked
+
+      # calco.iss pide Inno Setup 7 y windows-latest trae la 6. La huella es la que publican
+      # GitHub y el archivo .issig de la propia release.
+      - name: Inno Setup 7
+        env:
+          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+          INNO_SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          $carpeta = Join-Path $env:RUNNER_TEMP 'inno7'
+          Invoke-WebRequest $env:INNO_URL -OutFile $exe -MaximumRetryCount 3 -RetryIntervalSec 5
+          $huella = (Get-FileHash $exe -Algorithm SHA256).Hash
+          if ($huella -ne $env:INNO_SHA256) { throw "Inno Setup no es el esperado: $huella" }
+          $opciones = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$carpeta`""
+          $p = Start-Process $exe -ArgumentList $opciones -Wait -PassThru
+          if ($p.ExitCode) { throw "Inno Setup no se instaló: código $($p.ExitCode)" }
+          $iscc = Join-Path $carpeta 'ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'No está ISCC.exe' }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Instalador
+        run: |
+          python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $env:ISCC instalador\calco.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $nombre = "Calco-$env:VERSION-instalador.exe"
+          New-Item -ItemType Directory -Force salida | Out-Null
+          Copy-Item "target\$nombre" salida
+          $huella = (Get-FileHash "salida\$nombre" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\salida\SHA256SUMS.txt", "$huella  $nombre`n")
+          Get-Content salida\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Calco-${{ env.VERSION }}-windows-x64
+          path: salida/
+          if-no-files-found: error
+
+      - name: Publicar
+        if: env.ETIQUETA != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archivos = (Get-ChildItem salida -File).FullName
+          gh release view $env:ETIQUETA *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:ETIQUETA $archivos --clobber
+          } else {
+            gh release create $env:ETIQUETA $archivos --verify-tag --generate-notes --title "Calco $env:VERSION"
+          }
