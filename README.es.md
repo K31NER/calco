@@ -19,7 +19,7 @@ Calco reemplaza el portapapeles de **Win + V** en Windows 11 por una ventana peq
 guardados en carpetas y nada más. Sin emojis, GIF ni símbolos. Según lo que copies puede sacar el texto de una imagen,
 transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo en tu equipo**.
 
-![Calco: lo copiado, los guardados, una traducción y el conversor](assets/captura.png)
+![Calco: lo copiado, la captura de audio, una traducción y los guardados](assets/captura.png)
 
 > **Estado:** Calco es joven y sigue cambiando. Todo lo que se describe aquí ya funciona, pero solo se ha probado en un
 > equipo. La interfaz y el instalador están solo en español.
@@ -129,7 +129,7 @@ comandos no se traducen.
 
 | En disco | Tamaño |
 |---|---|
-| Calco (`calco.exe` y `calco-ia.exe`) | 31 MB |
+| Calco (`calco.exe` y `calco-ia.exe`) | 35 MB |
 | Con los modelos de leer imágenes, transcribir, traducir y quitar el fondo | unos 260 MB |
 | Filee, aparte y opcional | 402 MB |
 

@@ -19,7 +19,7 @@ Calco replaces the **Win + V** clipboard on Windows 11 with a small window that 
 keep in folders, and nothing else. No emojis, GIFs or symbols. Depending on what you copy, it can pull the text out of an
 image, transcribe audio, translate, read aloud or convert the file, **all on your own PC**.
 
-![Calco: copied items, saved folders, a translation and the converter](assets/captura.png)
+![Calco: copied items, audio capture, a translation and saved folders](assets/captura.png)
 
 > **Status:** Calco is young and still changing. Everything described here already works, but it has only been tested on
 > one PC. The interface and the installer are in Spanish only.
@@ -133,7 +133,7 @@ why commands are not translated.
 
 | On disk | Size |
 |---|---|
-| Calco (`calco.exe` and `calco-ia.exe`) | 31 MB |
+| Calco (`calco.exe` and `calco-ia.exe`) | 35 MB |
 | With the models for reading images, transcribing, translating and removing backgrounds | about 260 MB |
 | Filee, separate and optional | 402 MB |
 
