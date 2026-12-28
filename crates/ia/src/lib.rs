@@ -51,21 +51,20 @@ impl Taller {
 
     pub fn atender(&mut self, p: Peticion, adjunto: &[u8], avance: Avance) -> Respuesta {
         match self.hacer(p, adjunto, avance) {
-            Ok(Some(t)) => Respuesta::Texto(t),
-            Ok(None) => Respuesta::Hecho,
+            Ok(r) => r,
             Err(e) => Respuesta::Fallo(format!("{e:#}")),
         }
     }
 
-    fn hacer(&mut self, p: Peticion, adjunto: &[u8], avance: Avance) -> Result<Option<String>> {
+    fn hacer(&mut self, p: Peticion, adjunto: &[u8], avance: Avance) -> Result<Respuesta> {
         if let Peticion::Bajar { paquetes } = &p {
             descarga::bajar(paquetes, &self.modelos, self.usuario.as_deref(), avance)?;
-            return Ok(None);
+            return Ok(Respuesta::Hecho);
         }
         if let Some(falta) = p.paquetes().iter().find(|q| !q.faltan(&self.modelos).is_empty()) {
             return Err(anyhow!("falta descargar {}", falta.nombre()));
         }
-        Ok(match p {
+        let texto = match p {
             Peticion::SacarTexto => {
                 let (motor, dir) = (self.motor(), self.carpeta(Paquete::Ocria));
                 let m = cargar(&mut self.ocria, || {
@@ -93,10 +92,12 @@ impl Taller {
                     }
                 })
             }
-            Peticion::Traducir { texto } => {
+            Peticion::Traducir { texto, de, a } => {
                 self.runtime()?;
                 let dir = self.carpeta(Paquete::Versor);
-                Some(cargar(&mut self.versor, || traducir::Versor::abrir(&dir))?.traducir(&texto, avance)?)
+                let m = cargar(&mut self.versor, || traducir::Versor::abrir(&dir))?;
+                let (texto, de, a) = m.traducir(&texto, de.as_deref(), a.as_deref(), avance)?;
+                return Ok(Respuesta::Traducido { texto, de: de.into(), a: a.into() });
             }
             Peticion::Escuchar { texto, con: calco_nucleo::ia::Voz::Windows } => {
                 voz::windows(&texto)?;
@@ -122,7 +123,8 @@ impl Taller {
                 Some(r.quitar(adjunto, &carpeta, &nombre)?.to_string_lossy().into_owned())
             }
             Peticion::Bajar { .. } => None,
-        })
+        };
+        Ok(texto.map_or(Respuesta::Hecho, Respuesta::Texto))
     }
 
     fn whistle(&mut self) -> Result<&mut transcribir::Whistle> {

@@ -101,6 +101,8 @@ pub struct Ajustes {
     pub sesion: i64,
     /// En qué idioma se transcribe. `None` es que lo adivine el modelo, si sabe.
     pub idioma: Option<String>,
+    /// El último idioma al que se eligió traducir.
+    pub traducir_a: Option<String>,
     /// Con qué reglas se guardó. En un archivo de antes de TinyASR no está: 0.
     #[serde(default)]
     pub version: u32,
@@ -124,6 +126,7 @@ impl Default for Ajustes {
             arranque: None,
             sesion: 0,
             idioma: transcriptor.idioma_inicial(),
+            traducir_a: None,
             version: VERSION,
         }
     }
@@ -196,7 +199,7 @@ mod tests {
         assert_eq!((a.diseno, a.tema, a.tamano), (Diseno::Foco, Tema::Windows, Tamano::M));
         assert_eq!((a.atajo, a.limpieza, a.sesion), (None, Limpieza::CadaDia, 0));
         assert_eq!((a.transcriptor, a.voz, a.reposo), (Transcriptor::Tiny, Voz::Windows, Reposo::Cinco));
-        assert_eq!(a.idioma.as_deref(), Some("es"));
+        assert_eq!((a.idioma.as_deref(), a.traducir_a), (Some("es"), None));
     }
 
     #[test]
@@ -216,6 +219,7 @@ mod tests {
             sesion: 7,
             idioma: Some("fr".into()),
             version: 2,
+            traducir_a: Some("de".into()),
         };
         a.guardar(d.path()).unwrap();
         a.guardar(d.path()).unwrap();

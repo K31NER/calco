@@ -116,7 +116,7 @@ impl App {
         match r {
             Respuesta::Avance(a) => return s.set_avance(a),
             Respuesta::Fallo(e) => self.contar(e),
-            Respuesta::Hecho | Respuesta::Texto(_) => {}
+            Respuesta::Hecho | Respuesta::Texto(_) | Respuesta::Traducido { .. } => {}
         }
         s.set_sonando(false);
         s.set_avance(0.0);
