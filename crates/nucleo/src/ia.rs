@@ -131,6 +131,10 @@ pub enum Paquete {
     Cohere,
     Supertonic,
     Fondo,
+    /// Lo que TinyASR usa en todos los idiomas: oír dónde hay voz y separar en párrafos.
+    TinyComun,
+    /// Uno de los paquetes de idiomas de TinyASR, por su posición en la tabla.
+    Tiny(u8),
 }
 
 /// Un archivo de un modelo. La revisión es fija y se comprueba la huella.
@@ -139,9 +143,12 @@ pub struct Archivo {
     pub nombre: &'static str,
     pub url: &'static str,
     pub bytes: u64,
+    /// La de `nombre`; si se baja un `.gz`, la del `.gz`.
     pub sha256: &'static str,
     /// Si lo que se baja es un ZIP: su ruta dentro, y el tamaño y la huella del ZIP.
     pub en_zip: Option<(&'static str, u64, &'static str)>,
+    /// Si lo que se baja es un `.gz`, su tamaño.
+    pub en_gz: Option<u64>,
     /// Dónde puede estar ya en este equipo, desde la carpeta del usuario. `*` es cualquier carpeta.
     pub local: &'static [&'static str],
     /// Con qué procesadores hace falta: con VNNI, sin él o (`None`) siempre.
@@ -151,7 +158,7 @@ pub struct Archivo {
 impl Archivo {
     /// Lo que hay que descargar.
     pub fn descarga(&self) -> u64 {
-        self.en_zip.map_or(self.bytes, |z| z.1)
+        self.en_zip.map(|z| z.1).or(self.en_gz).unwrap_or(self.bytes)
     }
 
     /// Otra copia que ya tenga el usuario, por ejemplo la que bajó otro programa.
@@ -188,6 +195,7 @@ impl Paquete {
             Paquete::Cohere => "Cohere Transcribe 2.0 Nano",
             Paquete::Supertonic => "Supertonic 3",
             Paquete::Fondo => "U-2-Netp",
+            Paquete::TinyComun | Paquete::Tiny(_) => "TinyASR",
         }
     }
 
@@ -200,6 +208,7 @@ impl Paquete {
             Paquete::Cohere => "cohere",
             Paquete::Supertonic => "supertonic",
             Paquete::Fondo => "fondo",
+            Paquete::TinyComun | Paquete::Tiny(_) => "tinyasr",
         })
     }
 
@@ -217,6 +226,7 @@ impl Paquete {
 
 #[path = "modelos.rs"]
 mod tabla;
+pub(crate) use tabla::TINY;
 
 #[cfg(test)]
 mod tests {
@@ -251,7 +261,8 @@ mod tests {
     #[test]
     fn la_tabla_de_modelos_esta_completa() {
         use Paquete::*;
-        for p in [Motor, Ocria, Whistle, Versor, Cohere, Supertonic, Fondo] {
+        let tiny = (0..TINY.len()).map(|i| Tiny(i as u8));
+        for p in [Motor, Ocria, Whistle, Versor, Cohere, Supertonic, Fondo, TinyComun].into_iter().chain(tiny) {
             assert!(p.archivos().count() > 0);
             for a in tabla::de(p) {
                 let huellas = [Some(a.sha256), a.en_zip.map(|z| z.2)];
@@ -264,6 +275,7 @@ mod tests {
                 assert!(a.bytes > 0 && !a.nombre.contains(['/', '\\']), "{}", a.nombre);
             }
         }
+        assert_eq!((TINY.len(), Tiny(200).archivos().count()), (38, 0));
         // En cada equipo, una sola variante de cada reconocedor.
         assert_eq!(Ocria.archivos().filter(|a| a.nombre.starts_with("rec_latin") && a.vnni.is_some()).count(), 1);
     }

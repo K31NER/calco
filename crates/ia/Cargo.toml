@@ -11,6 +11,7 @@ name = "calco_ia"
 [dependencies]
 anyhow = "1"
 calco-nucleo = { path = "../nucleo" }
+flate2 = "1"
 half = "2"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 lewton = "0.10"

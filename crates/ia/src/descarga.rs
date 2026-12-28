@@ -35,7 +35,7 @@ pub fn bajar(paquetes: &[Paquete], modelos: &Path, usuario: Option<&Path>, avanc
 fn traer(a: &Archivo, carpeta: &Path, usuario: Option<&Path>, sumar: &mut dyn FnMut(u64)) -> Result<()> {
     let destino = carpeta.join(a.nombre);
     let parte = carpeta.join(format!("{}.parte", a.nombre));
-    let borrar = Limpiar(parte.clone());
+    let _borrar = Limpiar(parte.clone());
     if let Some(aqui) = usuario.and_then(|u| a.en_este_equipo(u)) {
         // Copiarlo también comprueba que no cambió mientras tanto.
         if copiar(File::open(&aqui)?, &parte, a.bytes, a.sha256, &mut |_| {}).is_ok() {
@@ -45,18 +45,30 @@ fn traer(a: &Archivo, carpeta: &Path, usuario: Option<&Path>, sumar: &mut dyn Fn
         }
     }
     let cuerpo = agente().get(a.url).header("User-Agent", "Calco").call().context("¿hay conexión a internet?")?;
-    let cuerpo = cuerpo.into_body().into_reader();
+    dejar(a, carpeta, cuerpo.into_body().into_reader(), sumar)
+}
+
+/// Comprueba lo que llega, lo abre si viene comprimido y lo deja en su sitio.
+fn dejar(a: &Archivo, carpeta: &Path, cuerpo: impl Read, sumar: &mut dyn FnMut(u64)) -> Result<()> {
+    let parte = carpeta.join(format!("{}.parte", a.nombre));
+    let comprimido = carpeta.join(format!("{}.comprimido.parte", a.nombre));
+    let _borrar = (Limpiar(parte.clone()), Limpiar(comprimido.clone()));
     if let Some((dentro, bytes, huella)) = a.en_zip {
-        let zip = carpeta.join(format!("{}.zip.parte", a.nombre));
-        let _borrar = Limpiar(zip.clone());
-        copiar(cuerpo, &zip, bytes, huella, sumar)?;
-        let mut z = zip::ZipArchive::new(File::open(&zip)?)?;
+        copiar(cuerpo, &comprimido, bytes, huella, sumar)?;
+        let mut z = zip::ZipArchive::new(File::open(&comprimido)?)?;
         copiar(z.by_name(dentro)?, &parte, a.bytes, a.sha256, &mut |_| {})?;
+    } else if let Some(bytes) = a.en_gz {
+        copiar(cuerpo, &comprimido, bytes, a.sha256, sumar)?;
+        // Con la huella del comprimido basta; de lo de dentro solo se mira el tamaño.
+        let mut f = File::create(&parte).with_context(|| format!("no se pudo crear {}", parte.display()))?;
+        let mut dentro = flate2::read::GzDecoder::new(File::open(&comprimido)?).take(a.bytes + 1);
+        let n = std::io::copy(&mut dentro, &mut f).context("no se pudo guardar; ¿hay espacio en el disco?")?;
+        ensure!(n == a.bytes, "el archivo no es el esperado");
+        f.sync_all()?;
     } else {
         copiar(cuerpo, &parte, a.bytes, a.sha256, sumar)?;
     }
-    fs::rename(&parte, &destino)?;
-    drop(borrar);
+    fs::rename(&parte, carpeta.join(a.nombre))?;
     Ok(())
 }
 
@@ -114,6 +126,7 @@ mod tests {
             // "hola"
             sha256: "b221d9dbb083a7f33428d7c2a3c3198ae925614d70210e28716ccaa7cd4ddb79",
             en_zip: None,
+            en_gz: None,
             local: &["x/b.bin", "hub/*/onnx/a.bin"],
             vnni: None,
         }
@@ -138,6 +151,29 @@ mod tests {
         fs::write(casa.path().join("x/b.bin"), "otra").unwrap();
         assert!(traer(&de_prueba(), d.path(), Some(casa.path()), &mut |_| {}).is_err());
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "no deja restos");
+    }
+
+    #[test]
+    fn un_gz_se_abre_y_se_comprueba() {
+        let mut gz = Vec::new();
+        flate2::write::GzEncoder::new(&mut gz, Default::default()).write_all(b"hola").unwrap();
+        let huella: &'static str = format!("{:x}", Sha256::digest(&gz)).leak();
+        let bueno = Archivo { sha256: huella, en_gz: Some(gz.len() as u64), ..de_prueba() };
+        let abrir = |a: &Archivo, de: &[u8]| {
+            let d = TempDir::new().unwrap();
+            let mut n = 0;
+            let r = dejar(a, d.path(), de, &mut |x| n += x);
+            let quedan: Vec<_> = fs::read_dir(d.path()).unwrap().map(|f| f.unwrap().file_name()).collect();
+            (r.is_ok(), quedan, n, fs::read(d.path().join("a.bin")).unwrap_or_default())
+        };
+        assert_eq!(abrir(&bueno, &gz), (true, vec!["a.bin".into()], gz.len() as u64, b"hola".to_vec()));
+        let otra_huella = Archivo { sha256: de_prueba().sha256, ..bueno };
+        let mas_corto = Archivo { bytes: 3, ..bueno };
+        let mas_largo = Archivo { bytes: 5, ..bueno };
+        for (a, de) in [(&otra_huella, &gz[..]), (&bueno, &gz[..gz.len() - 1]), (&mas_corto, &gz), (&mas_largo, &gz)] {
+            let (bien, quedan, ..) = abrir(a, de);
+            assert!(!bien && quedan.is_empty(), "{quedan:?}");
+        }
     }
 
     #[test]

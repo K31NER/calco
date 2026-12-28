@@ -514,6 +514,7 @@ version = "0.2.2"
 dependencies = [
  "anyhow",
  "calco-nucleo",
+ "flate2",
  "half",
  "image",
  "lewton",
