@@ -52,7 +52,7 @@ impl App {
                 .or_else(|| e.miniatura.and(e.rutas.into_iter().next()))
                 .context("ese elemento no es una imagen")?;
             let cerca = ventana::hwnd(self.ui.window()).context("Calco no está abierto")?;
-            Visor::abrir(&ruta, self.ui.global::<crate::ui::Tema>().get_oscuro(), cerca)
+            Visor::abrir(&ruta, &self.ajustes.borrow(), cerca)
         })();
         match hecho {
             Ok(v) => {

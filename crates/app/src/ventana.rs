@@ -9,9 +9,10 @@ use std::{
 
 use anyhow::Result;
 use calco_nucleo::{
-    Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
+    Ajustes, Atajo, Color, Diseno, Elemento, Limpieza, MARCA, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
     ia::{Paquete, Transcriptor, Voz},
     idiomas::{VERSOR, paquete_de},
+    leer_color,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
@@ -26,7 +27,10 @@ use windows_sys::{
     w,
 };
 
-use crate::ui::{self, Principal};
+use crate::{
+    sistema,
+    ui::{self, Principal},
+};
 
 /// Un elemento listo para enseñar.
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +205,13 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("idioma", "auto") if a.transcriptor.automatico() => a.idioma = None,
         ("idioma", c) if a.transcriptor.idiomas().iter().any(|i| i.codigo == c) => a.idioma = Some(c.into()),
         ("traducir_a", c) if VERSOR.iter().any(|i| i.codigo == c) => a.traducir_a = Some(c.into()),
+        ("color", "calco") => a.color = Color::Calco,
+        ("color", "windows") => a.color = Color::Windows,
+        ("color", c) => match leer_color(c) {
+            Some(MARCA) => a.color = Color::Calco,
+            Some(c) => a.color = Color::Otro(c),
+            None => return false,
+        },
         ("voz", "windows") => a.voz = Voz::Windows,
         ("voz", "supertonic") => a.voz = Voz::Supertonic,
         ("reposo", "0") => a.reposo = Reposo::AlTerminar,
@@ -417,7 +428,7 @@ impl Vista {
         let (ancho, alto) = lados(a.tamano);
         ui.set_ancho(ancho);
         ui.set_alto(alto);
-        ui.global::<ui::Tema>().set_oscuro(oscuro(a.tema));
+        tenir(&ui.global::<ui::Tema>(), a);
         self.colocar();
     }
 
@@ -431,6 +442,18 @@ impl Vista {
         poner(DWMWA_USE_IMMERSIVE_DARK_MODE, oscuro(a.tema).into());
         poner(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW);
     }
+}
+
+/// El tema y el color. Cada ventana tiene los suyos: hay que ponérselos al abrirla y al cambiarlos.
+pub(crate) fn tenir(t: &ui::Tema, a: &Ajustes) {
+    let oscuro = oscuro(a.tema);
+    let (en_oscuro, en_claro) = a.color.acentos(sistema::acento_de_windows());
+    t.set_oscuro(oscuro);
+    t.set_acento(pintura(if oscuro { en_oscuro } else { en_claro }));
+}
+
+fn pintura(c: u32) -> slint::Color {
+    slint::Color::from_argb_encoded(0xff00_0000 | c)
 }
 
 /// El marco de las ventanas de Calco: sin los botones de Windows y con las esquinas redondas.
@@ -651,6 +674,17 @@ mod tests {
         assert_eq!(a.salida, Salida::Carpeta("C:\\Año ñ".into()));
         assert!(!cambiar(&mut a, "arranque", "si"), "ya arrancaba con Windows");
         assert!(cambiar(&mut a, "arranque", "no") && a.arranque == Some(false));
+        for (v, c) in [
+            ("windows", Color::Windows),
+            ("#D9a21b", Color::Otro(0xd9a21b)),
+            ("#e4572e", Color::Calco),
+            ("000000", Color::Otro(0)),
+            ("calco", Color::Calco),
+        ] {
+            assert!(cambiar(&mut a, "color", v) || c == Color::Calco, "{v}");
+            assert_eq!(a.color, c);
+        }
+        assert!(!cambiar(&mut a, "color", "#fff") && !cambiar(&mut a, "color", "morado"));
         let antes = a.clone();
         assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
         assert_eq!(a, antes);

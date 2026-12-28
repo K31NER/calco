@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Apertura, archivo,
+    Apertura, Color, archivo,
     historial::apartar,
     ia::{Transcriptor, Voz},
 };
@@ -103,6 +103,7 @@ pub struct Ajustes {
     pub idioma: Option<String>,
     /// El último idioma al que se eligió traducir.
     pub traducir_a: Option<String>,
+    pub color: Color,
     /// Con qué reglas se guardó. En un archivo de antes de TinyASR no está: 0.
     #[serde(default)]
     pub version: u32,
@@ -127,6 +128,7 @@ impl Default for Ajustes {
             sesion: 0,
             idioma: transcriptor.idioma_inicial(),
             traducir_a: None,
+            color: Default::default(),
             version: VERSION,
         }
     }
@@ -199,7 +201,7 @@ mod tests {
         assert_eq!((a.diseno, a.tema, a.tamano), (Diseno::Foco, Tema::Windows, Tamano::M));
         assert_eq!((a.atajo, a.limpieza, a.sesion), (None, Limpieza::CadaDia, 0));
         assert_eq!((a.transcriptor, a.voz, a.reposo), (Transcriptor::Tiny, Voz::Windows, Reposo::Cinco));
-        assert_eq!((a.idioma.as_deref(), a.traducir_a), (Some("es"), None));
+        assert_eq!((a.idioma.as_deref(), a.traducir_a, a.color), (Some("es"), None, Color::Calco));
     }
 
     #[test]
@@ -220,6 +222,7 @@ mod tests {
             idioma: Some("fr".into()),
             version: 2,
             traducir_a: Some("de".into()),
+            color: Color::Otro(0x7c3aed),
         };
         a.guardar(d.path()).unwrap();
         a.guardar(d.path()).unwrap();

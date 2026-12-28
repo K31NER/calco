@@ -251,6 +251,21 @@ fn conocida(cual: &GUID) -> Option<PathBuf> {
     }
 }
 
+/// El color de acento de Windows, en `0xRRGGBB`.
+pub fn acento_de_windows() -> Option<u32> {
+    let (mut c, mut n) = (0u32, 4u32);
+    let (clave, valor) = (w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor"));
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, clave, valor, RRF_RT_REG_DWORD, null_mut(), (&raw mut c).cast(), &mut n)
+    };
+    (r == 0).then(|| de_abgr(c))
+}
+
+/// Windows lo guarda al revés, y con la transparencia delante.
+fn de_abgr(c: u32) -> u32 {
+    c.swap_bytes() >> 8
+}
+
 /// Fecha y hora de aquí, para el nombre de un archivo.
 pub fn fecha() -> String {
     unsafe {
@@ -331,6 +346,13 @@ mod tests {
         poner_arranque(n, None).unwrap();
         poner_arranque(n, None).unwrap();
         assert_eq!(arranque(n), None);
+    }
+
+    #[test]
+    fn el_acento_de_windows_viene_al_reves() {
+        // El azul de siempre, #0078D4.
+        assert_eq!((de_abgr(0xffd47800), de_abgr(0x00d47800)), (0x0078d4, 0x0078d4));
+        assert!(acento_de_windows().is_none_or(|c| c <= 0xffffff));
     }
 
     #[test]
