@@ -2,7 +2,9 @@
 //! se cierra, con toda su memoria, cuando lleva un rato sin nada que hacer.
 
 use std::{
+    fs::File,
     io::BufReader,
+    os::windows::io::AsHandle,
     process::{ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -23,17 +25,32 @@ enum Orden {
     Reposo(Duration),
 }
 
+/// Por dónde van las órdenes de un trabajo que no espera a que acabe para escuchar.
+#[derive(Default)]
+enum Canal {
+    #[default]
+    Cerrado,
+    /// Aún no se le ha mandado el trabajo: se guardan.
+    Esperando(Vec<Peticion>),
+    Abierto(File),
+}
+
 #[derive(Default)]
 struct Comun {
     /// Los pedidos hasta este número ya no interesan.
     cancelado: AtomicU64,
     /// El proceso abierto. Soltarlo lo cierra.
     proceso: Mutex<Option<Jaula>>,
+    canal: Mutex<Canal>,
 }
 
 impl Comun {
     fn proceso(&self) -> MutexGuard<'_, Option<Jaula>> {
         self.proceso.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn canal(&self) -> MutexGuard<'_, Canal> {
+        self.canal.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -75,6 +92,7 @@ impl Ia {
                         if let Err(e) = hecho {
                             // A medias no se puede seguir hablando: la próxima vez, otro proceso.
                             cable = None;
+                            *c.canal() = Canal::Cerrado;
                             c.proceso().take();
                             if vale() {
                                 avisar(n, Respuesta::Fallo(format!("{e:#}")));
@@ -96,8 +114,21 @@ impl Ia {
 
     /// Los números de los pedidos tienen que ir creciendo.
     pub fn pedir(&self, n: u64, p: Peticion, adjunto: Vec<u8>) {
+        if matches!(p, Peticion::Capturar(_)) {
+            *self.comun.canal() = Canal::Esperando(vec![]);
+        }
         // El hilo solo acaba cuando se suelta esto.
         let _ = self.ordenes.send(Orden::Pedir(n, p, adjunto));
+    }
+
+    /// Una orden para la captura en marcha, sin esperar respuesta. Si ya acabó, no hace nada.
+    pub fn ordenar(&self, p: Peticion) {
+        match &mut *self.comun.canal() {
+            Canal::Cerrado => {}
+            Canal::Esperando(v) => v.push(p),
+            // Si el proceso se cayó, lo dirá quien lee sus respuestas.
+            Canal::Abierto(a) => drop(enviar(a, &p, &[])),
+        }
     }
 
     pub fn cancelar(&self, n: u64) {
@@ -158,9 +189,20 @@ fn atender(
             continue;
         }
         mandado.context(CERRADO)?;
+        if matches!(p, Peticion::Capturar(_)) {
+            let mut otro = File::from(a.as_handle().try_clone_to_owned()?);
+            let mut canal = c.canal();
+            if let Canal::Esperando(v) = &*canal {
+                v.iter().try_for_each(|p| enviar(&mut otro, p, &[])).context(CERRADO)?;
+            }
+            *canal = Canal::Abierto(otro);
+        }
         loop {
             let r = recibir::<Respuesta>(de).context(CERRADO)?.context(CERRADO)?.0;
-            let fin = !matches!(r, Respuesta::Avance(_));
+            let fin = r.es_final();
+            if fin {
+                *c.canal() = Canal::Cerrado;
+            }
             avisar(r);
             if fin {
                 return Ok(());
@@ -174,6 +216,10 @@ fn atender(
 mod tests {
     use std::{sync::mpsc::Receiver, time::Instant};
 
+    use calco_nucleo::{
+        captura::Escucha,
+        ia::{Captura, Transcriptor},
+    };
     use tempfile::TempDir;
 
     use super::*;
@@ -185,6 +231,17 @@ mod tests {
         const GUION: &str = r#"
 while ($null -ne ($l = [Console]::In.ReadLine())) {
     if ($l -match 'muere') { exit 1 }
+    if ($l -match 'Capturar') {
+        [Console]::Out.WriteLine('{"mensaje":"Grabando"}')
+        while ($l -notmatch 'Parar') {
+            $l = [Console]::In.ReadLine()
+            $null = $l -match '"mensaje":("\w+")'
+            [Console]::Out.WriteLine('{"mensaje":{"Aviso":' + $Matches[1] + '}}')
+        }
+        [Console]::Out.WriteLine('{"mensaje":{"Oido":{"quien":"Pc","inicio_ms":5,"texto":"hola"}}}')
+        [Console]::Out.WriteLine('{"mensaje":"Hecho"}')
+        continue
+    }
     [Console]::Out.WriteLine('{"mensaje":{"Avance":0.5}}')
     if ($l -match 'tarda') { Start-Sleep 60 }
     [Console]::Out.WriteLine('{"mensaje":{"Texto":"' + $PID + '"}}')
@@ -265,6 +322,28 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
         thread::sleep(S);
         ia.pedir(3, traducir("z"), vec![]);
         texto(&de, 3);
+    }
+
+    #[test]
+    fn una_captura_recibe_ordenes_y_no_acaba_hasta_el_final() {
+        let (_d, ia, de) = falsa(60 * S);
+        ia.ordenar(Peticion::Parar); // Sin captura no hace nada.
+        let c = Captura { escucha: Escucha::Pc, con: Transcriptor::Tiny, idioma: Some("es".into()), tope_s: None };
+        ia.pedir(1, Peticion::Capturar(c), vec![]);
+        // Antes de que se abra el proceso: no se pierde.
+        ia.ordenar(Peticion::Pausar);
+        let dice = || de.recv_timeout(20 * S).unwrap();
+        assert_eq!(dice(), (1, Respuesta::Grabando));
+        assert_eq!(dice(), (1, Respuesta::Aviso("Pausar".into())));
+        ia.ordenar(Peticion::Reanudar);
+        assert_eq!(dice(), (1, Respuesta::Aviso("Reanudar".into())));
+        ia.ordenar(Peticion::Parar);
+        assert_eq!(dice(), (1, Respuesta::Aviso("Parar".into())));
+        assert!(matches!(dice(), (1, Respuesta::Oido(f)) if f.texto == "hola"));
+        assert_eq!(dice(), (1, Respuesta::Hecho));
+        ia.ordenar(Peticion::Parar);
+        ia.pedir(2, traducir("a"), vec![]);
+        texto(&de, 2);
     }
 
     #[test]
