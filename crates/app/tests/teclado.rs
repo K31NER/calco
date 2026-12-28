@@ -3,8 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use calco_app::{
-    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Principal},
-    ventana::Vista,
+    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Menus, Opciones, Principal},
+    ventana::{Vista, idiomas_al_traducir},
 };
 use calco_nucleo::{Elemento, Tipo};
 use slint::{
@@ -125,6 +125,9 @@ fn se_maneja_con_el_teclado() {
     tecla("w".into());
     assert_eq!(dicho().len(), 1, "al cerrarla se vuelve al buscador");
 
+    los_idiomas_de_la_traduccion(&ui, &v);
+    dicho();
+
     // Guardados: dos carpetas por fila y, debajo, los textos.
     let g = ui.global::<Guardados>();
     let casillas = |ids: &[i32]| {
@@ -217,6 +220,60 @@ fn se_maneja_con_el_teclado() {
     assert!(!o.get_acerca() && dicho().is_empty());
     tecla(Key::Escape.into());
     assert_eq!(dicho(), ["cerrar"]);
+}
+
+/// Con Tab se llega a los selectores; Esc cierra el menú sin cerrar la hoja.
+fn los_idiomas_de_la_traduccion(ui: &Principal, v: &MinimalSoftwareWindow) {
+    // Lo que aparece se construye al dibujar.
+    let dibujar = || {
+        slint::platform::update_timers_and_animations();
+        v.request_redraw();
+        let mut lienzo = vec![PremultipliedRgbaColor::default(); 364 * 500];
+        v.draw_if_needed(|r| _ = r.render(&mut lienzo, 364));
+        slint::platform::update_timers_and_animations();
+    };
+    let tecla = |t: SharedString| {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+        dibujar();
+    };
+    let (y, m) = (ui.global::<Ayuda>(), ui.global::<Menus>());
+    let elegido: Rc<RefCell<Vec<String>>> = Rc::default();
+    let e = elegido.clone();
+    y.on_elegir_idioma(move |cual, c| e.borrow_mut().push(format!("{cual} {c}")));
+    y.on_idiomas(|cual| idiomas_al_traducir((cual == "a").then_some("en")));
+    y.set_traduccion(true);
+    y.set_de("auto".into());
+    y.set_a("es".into());
+    y.set_estado(2);
+    dibujar();
+    // Cada vez se empieza desde la ventana, que es quien tiene el foco al cerrar un menú.
+    let abrir = |tabuladores: usize| {
+        for _ in 0..tabuladores {
+            tecla(Key::Tab.into());
+        }
+        tecla(" ".into());
+        m.get_abierto()
+    };
+    let mut origen = 1;
+    while abrir(1) != "de" {
+        origen += 1;
+        assert!(origen < 40, "Tab no llega a los selectores");
+    }
+    tecla(Key::Escape.into());
+    assert_eq!((m.get_abierto().as_str(), y.get_estado()), ("", 2));
+    assert_eq!(abrir(origen + 1), "a");
+    tecla(Key::DownArrow.into());
+    tecla(Key::Return.into());
+    assert_eq!(abrir(origen), "de");
+    tecla(Key::DownArrow.into());
+    tecla(Key::DownArrow.into());
+    tecla(Key::Return.into());
+    assert_eq!((*elegido.borrow()).join(", "), "a de, de en");
+    assert_eq!(m.get_abierto(), "");
+    y.set_traduccion(false);
+    y.set_estado(0);
+    slint::platform::update_timers_and_animations();
 }
 
 /// Enter y Supr deben actuar sobre lo que el usuario eligió, aunque la lista se mueva.

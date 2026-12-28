@@ -11,7 +11,7 @@ use anyhow::Result;
 use calco_nucleo::{
     Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
     ia::{Paquete, Transcriptor, Voz},
-    idiomas::paquete_de,
+    idiomas::{VERSOR, paquete_de},
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
@@ -200,6 +200,7 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("transcriptor", "cohere") => a.poner_transcriptor(Transcriptor::Cohere),
         ("idioma", "auto") if a.transcriptor.automatico() => a.idioma = None,
         ("idioma", c) if a.transcriptor.idiomas().iter().any(|i| i.codigo == c) => a.idioma = Some(c.into()),
+        ("traducir_a", c) if VERSOR.iter().any(|i| i.codigo == c) => a.traducir_a = Some(c.into()),
         ("voz", "windows") => a.voz = Voz::Windows,
         ("voz", "supertonic") => a.voz = Voz::Supertonic,
         ("reposo", "0") => a.reposo = Reposo::AlTerminar,
@@ -269,6 +270,14 @@ pub fn idiomas(a: &Ajustes, modelos: &Path, todos: bool) -> Vec<ui::Opcion> {
         v.push(una("mas", "Más idiomas…", format!("{} en total, por paquetes", lista.len())));
     }
     v
+}
+
+/// Los idiomas entre los que se traduce. Para el origen, también detectarlo; para el destino,
+/// todos menos el de `origen`.
+pub fn idiomas_al_traducir(origen: Option<&str>) -> slint::ModelRc<ui::Opcion> {
+    let auto = origen.is_none().then(|| ("auto".into(), "Detectar idioma".into()));
+    let hay = VERSOR.iter().filter(|i| Some(i.codigo) != origen);
+    opciones(auto.into_iter().chain(hay.map(|i| (i.codigo.into(), i.nombre.into()))))
 }
 
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
@@ -552,6 +561,16 @@ mod tests {
         assert!(todos.contains(&("tr".into(), "32 MB, junto con azerí".into())));
         a.poner_transcriptor(Transcriptor::Whistle);
         assert_eq!(codigos(&ver(&a, false)), "auto de es fr en it nl pl");
+    }
+
+    #[test]
+    fn los_idiomas_al_traducir() {
+        let ver = |origen| idiomas_al_traducir(origen).iter().map(|o| o.valor.into()).collect::<Vec<String>>();
+        assert_eq!(ver(None).join(" "), "auto es en de fr el it nl pl pt ro");
+        assert_eq!(ver(Some("es")).join(" "), "en de fr el it nl pl pt ro");
+        let mut a = Ajustes::default();
+        assert!(cambiar(&mut a, "traducir_a", "fr") && !cambiar(&mut a, "traducir_a", "auto"));
+        assert_eq!(a.traducir_a.as_deref(), Some("fr"));
     }
 
     #[test]

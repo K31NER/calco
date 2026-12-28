@@ -92,6 +92,16 @@ export component Principal inherits Window {
         }
     }
 
+    // Al cerrar un menú, el teclado vuelve a su sitio.
+    function cerrar-menu() {
+        Menus.cerrar();
+        if (Ayuda.estado != 0) {
+            teclas.focus();
+        } else {
+            pagina.enfocar-selector();
+        }
+    }
+
     property <bool> acerca: Opciones.acerca;
     changed acerca => { teclas.focus(); }
 
@@ -153,11 +163,10 @@ export component Principal inherits Window {
             if (e.text == Key.Escape) {
                 if (Opciones.acerca) {
                     Opciones.acerca = false;
+                } else if (root.menu) {
+                    root.cerrar-menu();
                 } else if (Ayuda.estado != 0) {
                     Ayuda.cancelar();
-                } else if (root.menu) {
-                    Menus.cerrar();
-                    pagina.enfocar-selector();
                 } else if (Guardados.menu) {
                     Guardados.menu = false;
                     buscador.focus();
@@ -348,25 +357,28 @@ export component Principal inherits Window {
                 return accept;
             }
             cuadro := Menu {
+                // El de los idiomas de la traducción: enseña los once.
+                property <bool> de-ayuda: Ayuda.estado != 0;
                 tope: root.height - 16px;
-                x: clamp(pagina.menu-x - self.width, 8px, root.width - self.width - 8px);
-                y: clamp(pagina.menu-y, 8px, root.height - self.height - 8px);
+                width: self.de-ayuda ? 186px : 256px;
+                a-la-vista: self.de-ayuda ? 11 : 6;
+                x: clamp(Menus.abierto == "de" ? Ayuda.menu-x : (self.de-ayuda ? Ayuda.menu-x : pagina.menu-x) - self.width, 8px, root.width - self.width - 8px);
+                y: clamp(self.de-ayuda ? Ayuda.menu-y : pagina.menu-y, 8px, root.height - self.height - 8px);
                 opciones: Menus.opciones;
                 valor: Menus.valor;
                 elegir(v) => {
                     if (v == "mas") {
                         Menus.opciones = Opciones.idiomas(true);
                         cuadro.empezar();
+                    } else if (self.de-ayuda) {
+                        Ayuda.elegir-idioma(Menus.abierto, v);
+                        root.cerrar-menu();
                     } else {
                         Opciones.cambiar(Menus.abierto, v);
-                        Menus.cerrar();
-                        pagina.enfocar-selector();
+                        root.cerrar-menu();
                     }
                 }
-                cerrar => {
-                    Menus.cerrar();
-                    pagina.enfocar-selector();
-                }
+                cerrar => { root.cerrar-menu(); }
             }
         }
 

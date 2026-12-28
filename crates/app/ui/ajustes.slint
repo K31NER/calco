@@ -380,7 +380,9 @@ export component Menu inherits Rectangle {
     // Todos los renglones de un menú miden lo mismo.
     property <length> renglon: root.opciones[0].nota == "" ? 35px : 47px;
     in property <length> tope;
-    height: min(root.tope, min(6, root.opciones.length) * root.renglon + 10px);
+    // Cuántos renglones se ven como mucho.
+    in property <int> a-la-vista: 6;
+    height: min(root.tope, min(root.a-la-vista, root.opciones.length) * root.renglon + 10px);
     border-radius: 13px;
     border-width: 1px;
     border-color: Tema.borde;
