@@ -54,6 +54,7 @@ pub enum Limpieza {
 /// Cuánto tiempo sin usarse se queda cargada la IA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Reposo {
+    AlTerminar,
     Dos,
     #[default]
     Cinco,
@@ -63,6 +64,7 @@ pub enum Reposo {
 impl Reposo {
     pub fn minutos(self) -> u8 {
         match self {
+            Reposo::AlTerminar => 0,
             Reposo::Dos => 2,
             Reposo::Cinco => 5,
             Reposo::Quince => 15,
@@ -80,7 +82,7 @@ pub enum Salida {
     Carpeta(PathBuf),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ajustes {
     pub diseno: Diseno,
@@ -97,6 +99,34 @@ pub struct Ajustes {
     pub arranque: Option<bool>,
     /// Inicio de sesión de Windows en el que se limpió por última vez; 0 si no se sabe.
     pub sesion: i64,
+    /// En qué idioma se transcribe. `None` es que lo adivine el modelo, si sabe.
+    pub idioma: Option<String>,
+    /// Con qué reglas se guardó. En un archivo de antes de TinyASR no está: 0.
+    #[serde(default)]
+    pub version: u32,
+}
+
+const VERSION: u32 = 2;
+
+impl Default for Ajustes {
+    fn default() -> Ajustes {
+        let transcriptor = Transcriptor::default();
+        Ajustes {
+            diseno: Default::default(),
+            tema: Default::default(),
+            tamano: Default::default(),
+            atajo: None,
+            limpieza: Default::default(),
+            transcriptor,
+            voz: Default::default(),
+            reposo: Default::default(),
+            salida: Default::default(),
+            arranque: None,
+            sesion: 0,
+            idioma: transcriptor.idioma_inicial(),
+            version: VERSION,
+        }
+    }
 }
 
 impl Ajustes {
@@ -116,7 +146,28 @@ impl Ajustes {
         if let Limpieza::CadaDias(d) = &mut a.limpieza {
             *d = (*d).clamp(2, 7);
         }
+        if a.version < VERSION {
+            // Whistle venía puesto: no se sabe si alguien lo eligió. Cohere sí se eligió.
+            if a.transcriptor == Transcriptor::Whistle {
+                a.transcriptor = Transcriptor::Tiny;
+            }
+            a.idioma = a.transcriptor.idioma_inicial();
+            a.version = VERSION;
+        }
+        a.poner_transcriptor(a.transcriptor);
         Ok((a, Apertura::Normal))
+    }
+
+    /// Cambia el modelo. El idioma se conserva si el nuevo lo tiene.
+    pub fn poner_transcriptor(&mut self, t: Transcriptor) {
+        self.transcriptor = t;
+        let vale = match &self.idioma {
+            Some(i) => t.idiomas().iter().any(|x| x.codigo == i),
+            None => t.automatico(),
+        };
+        if !vale {
+            self.idioma = t.idioma_inicial();
+        }
     }
 
     pub fn guardar(&self, carpeta: &Path) -> Result<()> {
@@ -144,7 +195,8 @@ mod tests {
         let (a, _) = Ajustes::leer(d.path()).unwrap();
         assert_eq!((a.diseno, a.tema, a.tamano), (Diseno::Foco, Tema::Windows, Tamano::M));
         assert_eq!((a.atajo, a.limpieza, a.sesion), (None, Limpieza::CadaDia, 0));
-        assert_eq!((a.transcriptor, a.voz, a.reposo), (Transcriptor::Whistle, Voz::Windows, Reposo::Cinco));
+        assert_eq!((a.transcriptor, a.voz, a.reposo), (Transcriptor::Tiny, Voz::Windows, Reposo::Cinco));
+        assert_eq!(a.idioma.as_deref(), Some("es"));
     }
 
     #[test]
@@ -162,6 +214,8 @@ mod tests {
             salida: Salida::Carpeta("C:/Año ñ".into()),
             arranque: Some(false),
             sesion: 7,
+            idioma: Some("fr".into()),
+            version: 2,
         };
         a.guardar(d.path()).unwrap();
         a.guardar(d.path()).unwrap();
@@ -200,6 +254,44 @@ mod tests {
         });
         assert_eq!(Ajustes::leer(d.path()).unwrap(), (a, Apertura::Normal));
         soltar.join().unwrap();
+    }
+
+    #[test]
+    fn los_ajustes_viejos_pasan_a_tinyasr() {
+        let voz = |json: &str| {
+            let a = con(json);
+            (a.transcriptor, a.idioma, a.version)
+        };
+        let es = Some("es".to_string());
+        assert_eq!(voz(r#"{"transcriptor":"Whistle"}"#), (Transcriptor::Tiny, es.clone(), 2));
+        assert_eq!(voz(r#"{"diseno":"Lista"}"#), (Transcriptor::Tiny, es.clone(), 2));
+        assert_eq!(voz(r#"{"transcriptor":"Cohere"}"#), (Transcriptor::Cohere, None, 2));
+        // Quien vuelve a Whistle se queda en Whistle.
+        let elegido = r#"{"transcriptor":"Whistle","idioma":null,"version":2}"#;
+        assert_eq!(voz(elegido), (Transcriptor::Whistle, None, 2));
+        // Un idioma que el modelo no tiene, por ejemplo cambiado a mano.
+        assert_eq!(voz(r#"{"transcriptor":"Tiny","idioma":"xx","version":2}"#), (Transcriptor::Tiny, es, 2));
+    }
+
+    #[test]
+    fn el_idioma_se_conserva_si_se_puede() {
+        use Transcriptor::*;
+        let pasar = |de, idioma: Option<&str>, a| {
+            let mut x = Ajustes { transcriptor: de, idioma: idioma.map(Into::into), ..Default::default() };
+            x.poner_transcriptor(a);
+            assert_eq!(x.transcriptor, a);
+            x.idioma
+        };
+        assert_eq!(pasar(Tiny, Some("es"), Whistle).as_deref(), Some("es"));
+        assert_eq!(pasar(Tiny, Some("ja"), Whistle), None);
+        assert_eq!(pasar(Tiny, Some("ja"), Cohere), None);
+        assert_eq!(pasar(Whistle, None, Tiny).as_deref(), Some("es"));
+        assert_eq!(pasar(Whistle, Some("fr"), Tiny).as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn al_terminar_suelta_enseguida() {
+        assert_eq!(Reposo::AlTerminar.minutos(), 0);
     }
 
     #[test]

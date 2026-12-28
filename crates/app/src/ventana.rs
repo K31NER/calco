@@ -194,10 +194,14 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
             Ok(n) => a.limpieza = Limpieza::CadaDias(n.clamp(2, 7)),
             Err(_) => return false,
         },
-        ("transcriptor", "whistle") => a.transcriptor = Transcriptor::Whistle,
-        ("transcriptor", "cohere") => a.transcriptor = Transcriptor::Cohere,
+        ("transcriptor", "tiny") => a.poner_transcriptor(Transcriptor::Tiny),
+        ("transcriptor", "whistle") => a.poner_transcriptor(Transcriptor::Whistle),
+        ("transcriptor", "cohere") => a.poner_transcriptor(Transcriptor::Cohere),
+        ("idioma", "auto") if a.transcriptor.automatico() => a.idioma = None,
+        ("idioma", c) if a.transcriptor.idiomas().iter().any(|i| i.codigo == c) => a.idioma = Some(c.into()),
         ("voz", "windows") => a.voz = Voz::Windows,
         ("voz", "supertonic") => a.voz = Voz::Supertonic,
+        ("reposo", "0") => a.reposo = Reposo::AlTerminar,
         ("reposo", "2") => a.reposo = Reposo::Dos,
         ("reposo", "5") => a.reposo = Reposo::Cinco,
         ("reposo", "15") => a.reposo = Reposo::Quince,
@@ -335,7 +339,11 @@ impl Vista {
             Some(Atajo::CtrlAltV) => "ctrlaltv".into(),
             None => "".into(),
         });
-        o.set_transcriptor(if a.transcriptor == Transcriptor::Cohere { "cohere" } else { "whistle" }.into());
+        o.set_transcriptor(match a.transcriptor {
+            Transcriptor::Tiny => "tiny".into(),
+            Transcriptor::Whistle => "whistle".into(),
+            Transcriptor::Cohere => "cohere".into(),
+        });
         o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
         o.set_version(env!("CARGO_PKG_VERSION").into());
         o.set_arranque(if a.arranque.unwrap_or(true) { "si" } else { "no" }.into());
@@ -450,6 +458,20 @@ mod tests {
         assert!(!cambiar(&mut a, "limpieza", "dias"), "ya estaba en «Cada varios días»");
         assert!(!cambiar(&mut a, "atajo", "ctrlaltv"));
         assert_eq!(a, antes);
+    }
+
+    #[test]
+    fn el_idioma_se_elige_entre_los_del_modelo() {
+        let mut a = Ajustes::default();
+        assert!(!cambiar(&mut a, "idioma", "auto"), "TinyASR necesita uno");
+        assert!(!cambiar(&mut a, "idioma", "xx"));
+        assert!(cambiar(&mut a, "idioma", "ja"));
+        assert!(cambiar(&mut a, "transcriptor", "whistle"));
+        assert_eq!(a.idioma, None);
+        assert!(!cambiar(&mut a, "idioma", "ja"));
+        assert!(cambiar(&mut a, "idioma", "fr"));
+        assert!(cambiar(&mut a, "reposo", "0"));
+        assert_eq!((a.idioma.as_deref(), a.reposo), (Some("fr"), Reposo::AlTerminar));
     }
 
     #[test]

@@ -75,6 +75,7 @@ impl Taller {
                 let dir = self.carpeta(Paquete::Whistle);
                 let w = cargar(&mut self.whistle, || transcribir::Whistle::abrir(&dir))?;
                 Some(match con {
+                    Transcriptor::Tiny => anyhow::bail!("todavía no"),
                     Transcriptor::Whistle => w.transcribir(&pcm, avance)?,
                     Transcriptor::Cohere => {
                         let idioma = w.idioma(&pcm)?;

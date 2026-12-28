@@ -7,13 +7,35 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::idiomas::{self, Idioma};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Transcriptor {
     #[default]
+    Tiny,
     Whistle,
     Cohere,
+}
+
+impl Transcriptor {
+    /// Los idiomas que se le pueden fijar.
+    pub fn idiomas(self) -> &'static [Idioma] {
+        match self {
+            Transcriptor::Tiny => idiomas::TINY,
+            // A Cohere se lo dice Whistle, así que son los mismos.
+            Transcriptor::Whistle | Transcriptor::Cohere => idiomas::WHISTLE,
+        }
+    }
+
+    /// Reconoce el idioma él solo.
+    pub fn automatico(self) -> bool {
+        self != Transcriptor::Tiny
+    }
+
+    pub fn idioma_inicial(self) -> Option<String> {
+        (!self.automatico()).then(|| "es".into())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -65,6 +87,7 @@ impl Peticion {
         use Paquete::*;
         match self {
             Peticion::SacarTexto => &[Motor, Ocria],
+            Peticion::Transcribir { con: Transcriptor::Tiny, .. } => &[TinyComun],
             Peticion::Transcribir { con: Transcriptor::Whistle, .. } => &[Whistle],
             // Whistle reconoce el idioma, que Cohere necesita saber.
             Peticion::Transcribir { con: Transcriptor::Cohere, .. } => &[Motor, Whistle, Cohere],
