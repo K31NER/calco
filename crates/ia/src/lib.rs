@@ -3,6 +3,7 @@
 mod audio;
 mod descarga;
 mod fondo;
+pub mod grabar;
 mod imagen;
 mod sonido;
 mod texto;
