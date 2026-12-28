@@ -97,7 +97,7 @@ pub fn capturar(
         });
         let grabadas = vec![0; fuentes.len()];
         let fuentes = fuentes.into_iter().map(Some).collect();
-        let mut m = Marcha { fuentes, grabadas, perdida: None, tareas, vueltas, pendientes: 0, decir };
+        let mut m = Marcha { fuentes, grabadas, turno: 0, perdida: None, tareas, vueltas, pendientes: 0, decir };
         m.seguir(tope_s, ordenes)?;
         m.pausar(true);
         m.acabar()?;
@@ -113,6 +113,8 @@ struct Marcha<'a> {
     fuentes: Vec<Option<Box<dyn Fuente>>>,
     /// Muestras que se han sacado de cada una.
     grabadas: Vec<u64>,
+    /// A cuál le toca.
+    turno: usize,
     /// Por qué se perdió la última: ya no queda nada que grabar.
     perdida: Option<anyhow::Error>,
     tareas: Sender<Tarea>,
@@ -166,31 +168,35 @@ impl Marcha<'_> {
     }
 
     /// Lleva al modelo lo grabado: lo que quepa, o todo aunque haya que esperar.
+    /// Un trozo de cada fuente por turno, para que ninguna acapare el modelo.
     fn recoger(&mut self, todo: bool) -> Result<()> {
-        let caben = ATASCO * self.fuentes.len();
-        for i in 0..self.fuentes.len() {
-            while let Some(f) = &mut self.fuentes[i] {
-                if self.pendientes >= caben {
-                    if !todo {
-                        break;
-                    }
-                    self.esperar()?;
-                    continue;
+        let n = self.fuentes.len();
+        let mut vacias = 0;
+        while vacias < n {
+            if self.pendientes >= ATASCO * n {
+                if !todo {
+                    break;
                 }
-                match f.sacar() {
-                    Ok(x) if x.is_empty() => break,
-                    Ok(x) => {
-                        self.grabadas[i] += x.len() as u64;
-                        self.mandar(Tarea::Oir(i, x))?;
-                    }
-                    Err(e) => {
-                        self.fuentes[i] = None;
-                        match self.fuentes.iter().flatten().next() {
-                            Some(otra) => (self.decir)(Respuesta::Aviso(sigue_con(&e, otra.quien()))),
-                            None => self.perdida = Some(e),
-                        }
+                self.esperar()?;
+                continue;
+            }
+            let i = self.turno;
+            self.turno = (i + 1) % n;
+            match self.fuentes[i].as_mut().map(|f| f.sacar()) {
+                Some(Ok(x)) if !x.is_empty() => {
+                    vacias = 0;
+                    self.grabadas[i] += x.len() as u64;
+                    self.mandar(Tarea::Oir(i, x))?;
+                }
+                Some(Err(e)) => {
+                    vacias += 1;
+                    self.fuentes[i] = None;
+                    match self.fuentes.iter().flatten().next() {
+                        Some(otra) => (self.decir)(Respuesta::Aviso(sigue_con(&e, otra.quien()))),
+                        None => self.perdida = Some(e),
                     }
                 }
+                _ => vacias += 1,
             }
         }
         Ok(())
@@ -423,6 +429,22 @@ mod tests {
         assert_eq!(dicho, [dijo(Quien::Pc, "1 s")]);
     }
 
+    /// Con mucho atrasado en las dos, ninguna acapara el modelo.
+    #[test]
+    fn las_fuentes_se_turnan() {
+        let f = |q| Lista { guarda: 60, ..lista(q, 60) };
+        let (r, dicho, _s) = probar(Some(30), vec![f(Quien::Pc), f(Quien::Microfono)], &[]);
+        r.unwrap();
+        let segundos: Vec<i32> = dicho
+            .iter()
+            .map(|r| match r {
+                Respuesta::Oido(f) => f.texto.trim_end_matches(" s").parse().unwrap(),
+                r => panic!("{r:?}"),
+            })
+            .collect();
+        assert!(segundos[0].min(segundos[1]) >= 29, "{segundos:?}");
+    }
+
     #[test]
     fn se_abre_lo_que_se_puede() {
         let con = |escucha, mal: &'static [Quien]| {
@@ -549,5 +571,78 @@ mod tests {
         // Tras acabar se puede seguir, y la hora también sigue.
         let otra: Vec<_> = o.oir(&voz).unwrap().into_iter().chain(o.acabar().unwrap()).collect();
         assert!(otra[0].inicio_ms >= 180_000 && !otra[0].texto.is_empty(), "{otra:?}");
+    }
+
+    fn memoria() -> usize {
+        use windows::Win32::System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::GetCurrentProcess,
+        };
+        let mut m = PROCESS_MEMORY_COUNTERS::default();
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut m, size_of_val(&m) as u32) }.unwrap();
+        m.PagefileUsage / 1024 / 1024
+    }
+
+    /// Media hora de reunión, con dos fuentes falsas y una pausa, tan deprisa como se pueda.
+    #[test]
+    #[ignore = "necesita los modelos"]
+    fn media_hora_cuadra_y_no_crece() {
+        struct Cinta(Quien, std::sync::Arc<Vec<f32>>, usize, bool);
+        impl Fuente for Cinta {
+            fn quien(&self) -> Quien {
+                self.0
+            }
+            fn sacar(&mut self) -> Result<Vec<f32>> {
+                if self.3 {
+                    return Ok(vec![]);
+                }
+                self.2 += HZ;
+                Ok((self.2 - HZ..self.2).map(|i| self.1[i % self.1.len()]).collect())
+            }
+            fn pausar(&mut self, si: bool) {
+                self.3 = si;
+            }
+        }
+        let de = |v: &str| std::path::PathBuf::from(std::env::var_os(v).unwrap());
+        let mut voz = crate::audio::leer(&de("CALCO_MUESTRAS").join("voz.wav")).unwrap();
+        // Una vuelta cada 30 segundos justos.
+        voz.resize(30 * HZ, 0.0);
+        let (voz, modelos) = (std::sync::Arc::new(voz), de("CALCO_MODELOS"));
+        let fuentes =
+            [Quien::Pc, Quien::Microfono].map(|q| Box::new(Cinta(q, voz.clone(), 0, false)) as Box<dyn Fuente>);
+        let (manda, recibe) = mpsc::channel();
+        thread::spawn(move || {
+            for (s, o) in [(20, Peticion::Pausar), (2, Peticion::Reanudar), (3600, Peticion::Parar)] {
+                thread::sleep(Duration::from_secs(s));
+                let _ = manda.send((o, vec![]));
+            }
+        });
+        let cargar = |seguir: Seguir| {
+            let t = crate::tiny::Tiny::abrir(&modelos, "es")?.sin_parrafos()?;
+            seguir(vec![Box::new(t.en_directo("es", Quien::Pc)), Box::new(t.en_directo("es", Quien::Microfono))]);
+            Ok(())
+        };
+        let (mut frases, mut usada) = (vec![], vec![]);
+        capturar(Some(1800), fuentes.into(), cargar, &recibe, &mut |r| {
+            let Respuesta::Oido(f) = r else { panic!("{r:?}") };
+            if f.inicio_ms / 300_000 >= usada.len() as u64 {
+                usada.push(memoria());
+            }
+            frases.push(f);
+        })
+        .unwrap();
+        println!("{} frases; MB cada 5 minutos: {usada:?}", frases.len());
+        for q in [Quien::Pc, Quien::Microfono] {
+            // La primera de cada vuelta cae siempre en el mismo sitio.
+            let primeras: Vec<_> = (0..60)
+                .filter_map(|v| frases.iter().find(|f| f.quien == q && f.inicio_ms / 30_000 == v))
+                .map(|f| f.inicio_ms % 30_000)
+                .collect();
+            println!("{q:?}: {primeras:?}");
+            assert_eq!(primeras.len(), 60);
+            let fuera = primeras.iter().filter(|p| p.abs_diff(primeras[0]) > 1000).count();
+            assert!(fuera <= 2, "solo puede moverse la vuelta de la pausa");
+        }
+        assert!(usada.len() == 6 && usada[5] < usada[1] + 50, "{usada:?}");
     }
 }
