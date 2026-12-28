@@ -5,9 +5,10 @@ import { Visor } from "visor.slint";
 import { Menu, Menus, Opciones, PaginaAjustes } from "ajustes.slint";
 import { PaginaAcerca } from "acerca.slint";
 import { Ayuda, PaginaAyuda } from "ayuda.slint";
+import { Captura, Microfono, PaginaCaptura, Tira } from "captura.slint";
 import { Casilla, Guardados, PaginaGuardados } from "guardados.slint";
 
-export { Acciones, Ayuda, Casilla, Fila, Guardados, Menus, Opciones, Sonido, Tema, Visor }
+export { Acciones, Ayuda, Captura, Casilla, Fila, Guardados, Menus, Opciones, Sonido, Tema, Visor }
 
 component Buscador inherits Rectangle {
     in property <bool> foco;
@@ -37,6 +38,8 @@ component Buscador inherits Rectangle {
             clip: true;
             Text {
                 x: 0;
+                width: 100%;
+                overflow: elide;
                 visible: entrada.text == "";
                 text: root.pista;
                 color: Tema.texto3;
@@ -92,11 +95,21 @@ export component Principal inherits Window {
         }
     }
 
+    property <bool> capturar: Captura.hoja;
+    changed capturar => {
+        if (self.capturar || root.pestana == 2) {
+            teclas.focus();
+        } else {
+            buscador.focus();
+        }
+    }
+
     property <bool> acerca: Opciones.acerca;
     changed acerca => { teclas.focus(); }
 
     public function preparar() {
         Opciones.acerca = false;
+        Captura.hoja = false;
         Menus.cerrar();
         root.aviso = "";
         Guardados.menu = false;
@@ -122,6 +135,9 @@ export component Principal inherits Window {
     }
     public function abrir-menu(cual: string) {
         pagina.abrir(cual);
+    }
+    public function ver-modelos() {
+        pagina.ver-modelos();
     }
     public function al-principio() {
         guardados.al-principio();
@@ -155,6 +171,8 @@ export component Principal inherits Window {
                     Opciones.acerca = false;
                 } else if (Ayuda.estado != 0) {
                     Ayuda.cancelar();
+                } else if (Captura.hoja) {
+                    Captura.hoja = false;
                 } else if (root.menu) {
                     Menus.cerrar();
                     pagina.enfocar-selector();
@@ -175,6 +193,13 @@ export component Principal inherits Window {
                 // Con el foco en un botón, Enter es para el botón.
                 if (e.text == Key.Return && teclas.has-focus) {
                     Ayuda.aceptar();
+                    return accept;
+                }
+                return reject;
+            }
+            if (Captura.hoja) {
+                if (e.text == Key.Return && teclas.has-focus) {
+                    Captura.empezar();
                     return accept;
                 }
                 return reject;
@@ -257,7 +282,7 @@ export component Principal inherits Window {
         }
         // Lo que nadie ha usado: si es una letra, se busca.
         key-pressed(e) => {
-            if (!Opciones.acerca && Ayuda.estado == 0 && root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
+            if (!Opciones.acerca && Ayuda.estado == 0 && !Captura.hoja && root.pestana != 2 && !(root.pestana == 1 && Guardados.hoja != 0) && !root.preguntar && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.es-letra(e.text)) {
                 buscador.focus();
                 root.busca += e.text;
                 root.buscar(root.busca);
@@ -267,7 +292,7 @@ export component Principal inherits Window {
         }
 
         VerticalLayout {
-            visible: Ayuda.estado == 0 && !Opciones.acerca;
+            visible: Ayuda.estado == 0 && !Opciones.acerca && !Captura.hoja;
             // Cabecera de Foco: una sola fila.
             cabecera := Rectangle {
                 height: root.foco ? 53px : root.pestana != 2 ? 97px : 55px;
@@ -299,8 +324,23 @@ export component Principal inherits Window {
                     pista: root.pestana == 1 ? "Buscar en guardados" : "Buscar en lo copiado";
                     x: root.foco ? 12px : 11px;
                     y: root.foco ? 8px : 56px;
-                    width: root.foco ? parent.width - pestanas.width - 30px : parent.width - 22px;
+                    width: (root.foco ? parent.width - pestanas.width - 30px : parent.width - 22px) - microfono.width - 8px;
                     cambiado(t) => { root.buscar(t); }
+                }
+                microfono := Microfono {
+                    visible: root.pestana != 2;
+                    x: buscador.x + buscador.width + 8px;
+                    y: buscador.y;
+                    width: root.foco ? 36px : 33px;
+                    height: self.width;
+                    pulsado => {
+                        if (Captura.fase == 0) {
+                            Captura.abrir();
+                        } else {
+                            root.pestana = 0;
+                            root.cambio-seccion();
+                        }
+                    }
                 }
                 if root.foco && root.pestana == 2: Text {
                     x: 14px;
@@ -311,6 +351,15 @@ export component Principal inherits Window {
                     font-size: 16px;
                     font-weight: 600;
                     vertical-alignment: center;
+                }
+            }
+            if Captura.fase != 0 && root.pestana != 2: Rectangle {
+                height: root.foco ? 61px : 52px;
+                Tira {
+                    x: 11px;
+                    y: root.foco ? 9px : 0px;
+                    width: parent.width - 22px;
+                    height: 43px;
                 }
             }
             Rectangle {
@@ -338,6 +387,15 @@ export component Principal inherits Window {
             }
         }
 
+        if Captura.hoja && Ayuda.estado == 0 && !Opciones.acerca: PaginaCaptura {
+            cambiar-modelo => {
+                Captura.hoja = false;
+                root.pestana = 2;
+                root.cambio-seccion();
+                teclas.focus();
+                root.ver-modelos();
+            }
+        }
         if Ayuda.estado != 0 && !Opciones.acerca: PaginaAyuda { }
         if Opciones.acerca: PaginaAcerca { }
 

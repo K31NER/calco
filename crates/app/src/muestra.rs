@@ -1,6 +1,6 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|archivo|descarga|formatos|fallo|capturar|reunion|grabando|voces] [archivo.png]`
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
@@ -141,6 +141,18 @@ fn ayuda(ui: &Principal, hay: &impl Fn(&str) -> bool) {
     }
 }
 
+/// Capturar audio: la hoja en sus dos modos y la tira de cuando está en marcha.
+fn captura(ui: &Principal, hay: &impl Fn(&str) -> bool) {
+    let c = ui.global::<crate::ui::Captura>();
+    c.set_nombre_libre("Reunión 1 - 28-12-26".into());
+    c.set_hoja(hay("capturar") || hay("reunion"));
+    if hay("grabando") {
+        c.set_fase(if hay("pausa") { 3 } else { 2 });
+        c.set_reunion(true);
+        c.set_tiempo("12:34".into());
+    }
+}
+
 pub fn correr(args: &[String]) -> Result<()> {
     ventana::preparar_slint()?;
     let ui = Principal::new()?;
@@ -152,6 +164,9 @@ pub fn correr(args: &[String]) -> Result<()> {
         for v in valores.into_iter().filter(|v| hay(v)) {
             ventana::cambiar(&mut ajustes, clave, v);
         }
+    }
+    if hay("reunion") {
+        ventana::cambiar(&mut ajustes, "captura-modo", "reunion");
     }
     if hay("dias") {
         ajustes.limpieza = Limpieza::CadaDias(4);
@@ -179,9 +194,17 @@ pub fn correr(args: &[String]) -> Result<()> {
         let v = ventana::idiomas(&Ajustes::default(), std::path::Path::new("C:/no/existe"), todos);
         slint::ModelRc::new(slint::VecModel::from(v))
     });
-    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || menu.is_some() || hay("dias") { 2 } else { 0 });
+    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || menu.is_some() || hay("dias") || hay("voces") {
+        2
+    } else {
+        0
+    });
     guardados(&ui, &hay)?;
     ayuda(&ui, &hay);
+    captura(&ui, &hay);
+    if hay("voces") {
+        ui.invoke_ver_modelos();
+    }
     ui.global::<crate::ui::Opciones>().set_filee(!hay("sinfilee"));
     ui.global::<crate::ui::Opciones>().set_acerca(hay("acerca"));
     if let Some((_, cual)) = menu {

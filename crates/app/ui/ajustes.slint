@@ -27,6 +27,21 @@ export global Opciones {
     callback elegir-carpeta();
     // Filee está instalado.
     in property <bool> filee: true;
+    // Capturar audio.
+    in property <string> captura-modo: "portapapeles";
+    in property <string> captura-escucha: "pc";
+    in property <string> captura-tope: "5";
+    in property <string> captura-cada: "30";
+    in property <string> captura-carpeta: "escritorio";
+    in property <string> captura-carpeta-nombre: "Escritorio";
+    in property <string> captura-mientras: "indicador";
+    in property <string> captura-lado: "izquierda";
+    callback captura-elegir-carpeta();
+    out property <[Opcion]> captura-topes: [
+        { valor: "1", nombre: "1 min" },
+        { valor: "3", nombre: "3 min" },
+        { valor: "5", nombre: "5 min" },
+    ];
     callback cambiar(string, string);
     callback limpiar();
     callback abrir-windows();
@@ -61,13 +76,13 @@ export global Menus {
     }
 }
 
-component Grupo inherits Rectangle {
+export component Grupo inherits Rectangle {
     border-radius: 11px;
     background: Tema.capa;
     VerticalLayout { @children }
 }
 
-component Renglon inherits Rectangle {
+export component Renglon inherits Rectangle {
     in property <string> nombre;
     in property <bool> primero;
     in property <bool> nota;
@@ -143,6 +158,10 @@ export component PaginaAjustes inherits Rectangle {
         } else {
             limpieza.focus();
         }
+    }
+    // Deja a la vista el modelo y el idioma.
+    public function ver-modelos() {
+        zona.content-y = -min(modelos.y - 1px, zona.content-height - zona.height);
     }
     clip: true;
     zona := Flickable {
@@ -238,7 +257,7 @@ export component PaginaAjustes inherits Rectangle {
                     }
                 }
             }
-            Grupo {
+            modelos := Grupo {
                 Renglon {
                     primero: true;
                     nombre: "Transcribir con";
@@ -263,6 +282,62 @@ export component PaginaAjustes inherits Rectangle {
                     nombre: Opciones.idioma == "auto"
                         ? "En automático puede equivocarse de idioma si hay música o ruido."
                         : "Vale para todos los audios. Si uno está en otro idioma, cámbialo aquí antes de transcribirlo.";
+                }
+            }
+            Grupo {
+                Renglon {
+                    primero: true;
+                    nombre: "Tope del portapapeles";
+                    Segmentos {
+                        opciones: Opciones.captura-topes;
+                        valor: Opciones.captura-tope;
+                        elegir(v) => { Opciones.cambiar("captura-tope", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Guardar reuniones en";
+                    Segmentos {
+                        opciones: [
+                            { valor: "escritorio", nombre: "Escritorio" },
+                            { valor: "otra", nombre: Opciones.captura-carpeta == "otra" ? Opciones.captura-carpeta-nombre : "Otra…" },
+                        ];
+                        valor: Opciones.captura-carpeta;
+                        elegir(v) => {
+                            if (v == "otra") {
+                                Opciones.captura-elegir-carpeta();
+                            } else {
+                                Opciones.cambiar("captura-carpeta", v);
+                            }
+                        }
+                    }
+                }
+                Renglon {
+                    nombre: "Guardar cada";
+                    Segmentos {
+                        opciones: [
+                            { valor: "15", nombre: "15 s" },
+                            { valor: "30", nombre: "30 s" },
+                            { valor: "60", nombre: "1 min" },
+                        ];
+                        valor: Opciones.captura-cada;
+                        elegir(v) => { Opciones.cambiar("captura-cada", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Mientras graba";
+                    Segmentos {
+                        opciones: [{ valor: "indicador", nombre: "Indicador" }, { valor: "marcador", nombre: "Marcador" }];
+                        valor: Opciones.captura-mientras;
+                        elegir(v) => { Opciones.cambiar("captura-mientras", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Lado del marcador";
+                    Segmentos {
+                        opciones: [{ valor: "izquierda", nombre: "Izquierda" }, { valor: "derecha", nombre: "Derecha" }];
+                        valor: Opciones.captura-lado;
+                        elegir(v) => { Opciones.cambiar("captura-lado", v); }
+                    }
                 }
             }
             Grupo {

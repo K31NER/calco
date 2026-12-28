@@ -9,7 +9,9 @@ use std::{
 
 use anyhow::Result;
 use calco_nucleo::{
-    Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
+    Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo,
+    captura::{AjustesCaptura, Escucha, Lado, Modo},
+    en_la_web,
     ia::{Paquete, Transcriptor, Voz},
     idiomas::paquete_de,
 };
@@ -213,6 +215,43 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("arranque", "si" | "no") => a.arranque = Some(valor == "si"),
         ("atajo", "winv") => a.atajo = Some(Atajo::WinV),
         ("atajo", "ctrlaltv") => a.atajo = Some(Atajo::CtrlAltV),
+        (c, v) if c.starts_with("captura-") => return cambiar_captura(&mut a.captura, c, v),
+        _ => return false,
+    }
+    *a != antes
+}
+
+/// Las de capturar audio.
+fn cambiar_captura(a: &mut AjustesCaptura, clave: &str, valor: &str) -> bool {
+    let antes = a.clone();
+    match (clave, valor) {
+        ("captura-modo", "portapapeles") => a.modo = Modo::Portapapeles,
+        ("captura-modo", "reunion") => a.modo = Modo::Reunion,
+        ("captura-escucha", v) => {
+            let e = match v {
+                "pc" => Escucha::Pc,
+                "microfono" => Escucha::Microfono,
+                "ambos" => Escucha::Ambos,
+                _ => return false,
+            };
+            // Cada modo recuerda la suya.
+            match a.modo {
+                Modo::Portapapeles => a.escucha_portapapeles = e,
+                Modo::Reunion => a.escucha_reunion = e,
+            }
+        }
+        ("captura-tope", "1" | "3" | "5") => a.tope = valor.parse().unwrap_or(5),
+        ("captura-cada", "15" | "30" | "60") => a.cada = valor.parse().unwrap_or(30),
+        ("captura-carpeta", "escritorio") => a.carpeta = None,
+        ("captura-carpeta", c) if Path::new(c).is_absolute() => a.carpeta = Some(c.into()),
+        ("captura-mientras", "indicador" | "marcador") => a.marcador = valor == "marcador",
+        ("captura-lado", "izquierda" | "derecha") => {
+            a.lado = if valor == "derecha" { Lado::Derecha } else { Lado::Izquierda };
+            // El sitio al que se arrastró era del otro lado.
+            if a.lado != antes.lado {
+                a.sitio = None;
+            }
+        }
         _ => return false,
     }
     *a != antes
@@ -405,6 +444,22 @@ impl Vista {
         o.set_salida(salida.into());
         o.set_salida_donde(donde.into());
         o.set_reposo(a.reposo.minutos().to_string().into());
+        let c = &a.captura;
+        o.set_captura_modo(if c.modo == Modo::Reunion { "reunion" } else { "portapapeles" }.into());
+        o.set_captura_escucha(match c.escucha() {
+            Escucha::Pc => "pc".into(),
+            Escucha::Microfono => "microfono".into(),
+            Escucha::Ambos => "ambos".into(),
+        });
+        o.set_captura_tope(c.tope.to_string().into());
+        o.set_captura_cada(c.cada.to_string().into());
+        o.set_captura_carpeta(if c.carpeta.is_some() { "otra" } else { "escritorio" }.into());
+        o.set_captura_carpeta_nombre(match &c.carpeta {
+            Some(c) => recortar(&c.file_name().unwrap_or(c.as_os_str()).to_string_lossy(), 22).into(),
+            None => "Escritorio".into(),
+        });
+        o.set_captura_mientras(if c.marcador { "marcador" } else { "indicador" }.into());
+        o.set_captura_lado(if c.lado == Lado::Derecha { "derecha" } else { "izquierda" }.into());
         let (ancho, alto) = lados(a.tamano);
         ui.set_ancho(ancho);
         ui.set_alto(alto);
@@ -635,6 +690,25 @@ mod tests {
         let antes = a.clone();
         assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
         assert_eq!(a, antes);
+    }
+
+    #[test]
+    fn lo_de_la_captura_se_cambia() {
+        let mut a = Ajustes::default();
+        assert!(cambiar(&mut a, "captura-escucha", "ambos") && cambiar(&mut a, "captura-modo", "reunion"));
+        assert!(cambiar(&mut a, "captura-escucha", "pc"));
+        assert_eq!((a.captura.escucha_portapapeles, a.captura.escucha_reunion), (Escucha::Ambos, Escucha::Pc));
+        assert!(cambiar(&mut a, "captura-tope", "1") && cambiar(&mut a, "captura-cada", "60"));
+        assert!(cambiar(&mut a, "captura-mientras", "marcador") && cambiar(&mut a, "captura-carpeta", "C:\\Actas"));
+        a.captura.sitio = Some(0.5);
+        assert!(cambiar(&mut a, "captura-lado", "derecha"));
+        assert_eq!((a.captura.sitio, a.captura.tope, a.captura.cada), (None, 1, 60));
+        let antes = a.clone();
+        for (c, v) in [("tope", "2"), ("cada", "0"), ("lado", "arriba"), ("carpeta", "Actas"), ("nada", "")] {
+            assert!(!cambiar(&mut a, &format!("captura-{c}"), v), "{c}");
+        }
+        assert_eq!(a, antes);
+        assert!(cambiar(&mut a, "captura-carpeta", "escritorio") && a.captura.carpeta.is_none());
     }
 
     #[test]

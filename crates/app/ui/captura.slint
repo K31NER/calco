@@ -1,0 +1,255 @@
+import { Tema } from "tema.slint";
+import { Boton, Icono, Pulsable, Segmentos } from "piezas.slint";
+import { Grupo, Opciones, Renglon } from "ajustes.slint";
+import { Cabecera, Campo } from "guardados.slint";
+
+// Pasar a texto lo que suena. Lo que se elige está en Opciones; aquí, la que está en marcha.
+export global Captura {
+    // Se ve la hoja para empezar.
+    in-out property <bool> hoja;
+    in-out property <string> nombre;
+    // El que tendrá la reunión si no se escribe otro.
+    in property <string> nombre-libre;
+    // 0 nada, 1 preparando, 2 grabando, 3 en pausa, 4 terminando.
+    in property <int> fase;
+    in property <bool> reunion;
+    in property <string> tiempo;
+    // Pausar y Parar siguen en rojo con cualquier color.
+    out property <color> rojo: Tema.oscuro ? #ff6b5e : #c92a1e;
+    callback abrir();
+    callback empezar();
+    callback pausar();
+    callback parar();
+}
+
+// Junto al buscador. En rojo mientras se graba.
+export component Microfono inherits Pulsable {
+    property <bool> graba: Captura.fase != 0;
+    nombre: graba ? "Ver la grabación" : "Capturar audio";
+    radio: 9px;
+    Rectangle {
+        border-radius: root.radio;
+        background: root.graba ? Captura.rojo : Tema.acento.with-alpha(root.encima ? 0.28 : 0.16);
+        Icono {
+            source: @image-url("iconos/mic.svg");
+            colorize: root.graba ? Tema.pagina : Tema.acento;
+        }
+    }
+}
+
+component Modo inherits Pulsable {
+    in property <image> icono;
+    in property <string> titulo;
+    in property <string> nota;
+    in property <bool> elegido;
+    // En la ventana pequeña, el icono va junto al título.
+    in property <bool> bajo;
+    nombre: titulo + ". " + nota;
+    accessible-checkable: true;
+    accessible-checked: elegido;
+    radio: 11px;
+    height: bajo ? 76px : 126px;
+    Rectangle {
+        border-radius: root.radio;
+        background: root.elegido || root.encima ? Tema.capa2 : Tema.capa;
+        VerticalLayout {
+            padding: root.bajo ? 10px : 12px;
+            spacing: 3px;
+            alignment: start;
+            if !root.bajo: HorizontalLayout {
+                alignment: start;
+                padding-bottom: 6px;
+                Icono {
+                    lado: 20px;
+                    source: root.icono;
+                    colorize: root.elegido ? Tema.acento : Tema.texto3;
+                }
+            }
+            if root.bajo: HorizontalLayout {
+                spacing: 7px;
+                Icono {
+                    lado: 18px;
+                    source: root.icono;
+                    colorize: root.elegido ? Tema.acento : Tema.texto3;
+                }
+                Text {
+                    text: root.titulo;
+                    color: Tema.texto;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+            }
+            if !root.bajo: Text {
+                text: root.titulo;
+                color: Tema.texto;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.nota;
+                color: Tema.texto2;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component PaginaCaptura inherits Rectangle {
+    // A Ajustes, para cambiar de modelo o de idioma.
+    callback cambiar-modelo();
+    property <bool> reunion: Opciones.captura-modo == "reunion";
+    property <bool> pequena: self.height < 460px;
+    property <length> modo: (self.width - 36px) / 2;
+    // Que lo de detrás no reciba clics.
+    TouchArea { }
+    VerticalLayout {
+        x: 14px;
+        y: 11px;
+        width: parent.width - 28px;
+        height: parent.height - 25px;
+        spacing: root.pequena ? 7px : 9px;
+        Cabecera {
+            texto: "Capturar audio";
+            volver => { Captura.hoja = false; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Modo {
+                width: root.modo;
+                bajo: root.pequena;
+                icono: @image-url("iconos/clipboard.svg");
+                titulo: "Portapapeles";
+                nota: "Al parar, el texto queda copiado";
+                elegido: !root.reunion;
+                pulsado => { Opciones.cambiar("captura-modo", "portapapeles"); }
+            }
+            Modo {
+                width: root.modo;
+                bajo: root.pequena;
+                icono: @image-url("iconos/carpetas/users.svg");
+                titulo: "Reunión";
+                nota: "Sin tope. Se va guardando en un .md";
+                elegido: root.reunion;
+                pulsado => { Opciones.cambiar("captura-modo", "reunion"); }
+            }
+        }
+        Grupo {
+            Renglon {
+                primero: true;
+                nombre: "Escuchar";
+                Segmentos {
+                    opciones: [
+                        { valor: "pc", nombre: "PC" },
+                        { valor: "microfono", nombre: "Micrófono" },
+                        { valor: "ambos", nombre: "Ambos" },
+                    ];
+                    valor: Opciones.captura-escucha;
+                    elegir(v) => { Opciones.cambiar("captura-escucha", v); }
+                }
+            }
+            if root.reunion: Renglon {
+                nombre: "Nombre";
+                Campo {
+                    width: 196px;
+                    height: 30px;
+                    pista: Captura.nombre-libre;
+                    texto <=> Captura.nombre;
+                    aceptado => { Captura.empezar(); }
+                }
+            }
+            if root.reunion: Renglon {
+                nombre: "Guardar en";
+                Boton {
+                    texto: Opciones.captura-carpeta-nombre;
+                    nombre: "Guardar en: " + self.texto + ". Elegir otra carpeta";
+                    icono: @image-url("iconos/folder.svg");
+                    pulsado => { Opciones.captura-elegir-carpeta(); }
+                }
+            }
+            if !root.reunion: Renglon {
+                nombre: "Parar a los";
+                Segmentos {
+                    opciones: Opciones.captura-topes;
+                    valor: Opciones.captura-tope;
+                    elegir(v) => { Opciones.cambiar("captura-tope", v); }
+                }
+            }
+            Renglon {
+                nota: true;
+                nombre: (Opciones.transcriptor == "tiny" ? "TinyASR, " : Opciones.transcriptor == "whistle" ? "Whistle, " : "Cohere Nano, ") + Opciones.idioma-nombre.to-lowercase();
+                Boton {
+                    texto: "Cambiar";
+                    nombre: "Cambiar el modelo o el idioma";
+                    pulsado => { root.cambiar-modelo(); }
+                }
+            }
+        }
+        if root.reunion: HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            Text {
+                min-width: 0;
+                text: "Avisa a los demás de que vas a transcribir la reunión.";
+                color: Tema.texto3;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        Boton {
+            height: 40px;
+            texto: "Empezar";
+            icono: @image-url("iconos/mic.svg");
+            principal: true;
+            pulsado => { Captura.empezar(); }
+        }
+    }
+}
+
+// Lo que se ve al abrir Calco durante una captura.
+export component Tira inherits Rectangle {
+    border-radius: 10px;
+    background: Captura.rojo.with-alpha(0.14);
+    accessible-role: text;
+    accessible-label: letrero.text;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: Captura.rojo;
+                opacity: Captura.fase == 2 ? 1 : 0.35;
+            }
+        }
+        letrero := Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            text: Captura.fase == 1 ? "Preparando…"
+                : Captura.fase == 4 ? "Terminando…"
+                : (Captura.fase == 3 ? "En pausa, " : Captura.reunion ? "Reunión, " : "Grabando, ") + Captura.tiempo;
+            color: Tema.texto;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if Captura.reunion && (Captura.fase == 2 || Captura.fase == 3): VerticalLayout {
+            alignment: center;
+            Boton {
+                texto: Captura.fase == 3 ? "Reanudar" : "Pausar";
+                pulsado => { Captura.pausar(); }
+            }
+        }
+        if Captura.fase != 4: VerticalLayout {
+            alignment: center;
+            Boton {
+                texto: "Parar";
+                pulsado => { Captura.parar(); }
+            }
+        }
+    }
+}
