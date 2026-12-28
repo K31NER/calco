@@ -1,0 +1,19 @@
+[package]
+name = "tinyasr"
+description = "TinyASR: reconocimiento de voz ligero, de dkaraush y Telegram"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/dkaraush/tinyasr"
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+# Código de otros: se deja como vino.
+[lints.clippy]
+all = "allow"
+
+[lints.rust]
+unused = "allow"

@@ -152,6 +152,7 @@ Measured on December 22, 2026 on a single PC. Figures marked "more" belong to th
 | `crates/app` | `calco.exe`: the interface and everything that talks to Windows |
 | `crates/ia` | `calco-ia.exe`: the process that runs the models |
 | `crates/ocria` | The image reader from [LiteParse](https://github.com/run-llama/liteparse) (Apache 2.0), without the rest |
+| `crates/tinyasr` | The speech recognizer from [TinyASR](https://github.com/dkaraush/tinyasr) (GPL 3.0), unmodified |
 | `instalador` | Inno Setup script and third-party licenses |
 
 ## Credits
@@ -161,11 +162,16 @@ Measured on December 22, 2026 on a single PC. Figures marked "more" belong to th
   Software Mansion neither provides nor endorses.
 - Image reading uses [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano) and code from
   [LiteParse](https://github.com/run-llama/liteparse), both by LlamaIndex.
+- Transcription with [TinyASR](https://github.com/dkaraush/tinyasr) by dkaraush and Telegram, which detects speech with
+  [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
 - Icons from [Lucide](https://lucide.dev) and [Simple Icons](https://simpleicons.org).
 
 ## License
 
-Calco is open source under the [MIT](LICENSE) license. What it uses keeps its own: `crates/ocria` is Apache 2.0, and the
+Calco is open source under the [MIT](LICENSE) license. What it uses keeps its own: `crates/ocria` is Apache 2.0 and
+`crates/tinyasr` is GPL 3.0. Because `calco-ia.exe` includes TinyASR, **that program is distributed under the
+[GPL 3.0](crates/tinyasr/LICENSE)**; its complete source is this repository at the tag of each release. `calco.exe` does
+not contain it and stays MIT. The
 models, which are downloaded separately, have their own terms. Check them before using Calco at work: OCRia-nano and
 VersorMT-EU10 restrict commercial use by organizations above certain revenue or funding limits.
 

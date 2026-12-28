@@ -2,7 +2,8 @@
 name = "calco-ia"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# Incluye TinyASR, que es GPL. El código de esta carpeta sigue siendo MIT por separado.
+license = "GPL-3.0-or-later"
 
 [lib]
 name = "calco_ia"
@@ -20,6 +21,7 @@ opus-decoder = "0.1"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "half"] }
 serde_json = "1"
 sha2 = "0.10"
+tinyasr = { path = "../tinyasr" }
 tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
 unicode-normalization = "0.1"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }

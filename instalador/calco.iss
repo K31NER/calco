@@ -43,6 +43,7 @@ Name: "escritorio"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\calco-ia.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENCIA.txt"; Flags: ignoreversion
+Source: "..\crates\tinyasr\LICENSE"; DestDir: "{app}"; DestName: "LICENCIA-GPL-3.0.txt"; Flags: ignoreversion
 Source: "..\target\LICENCIAS-DE-TERCEROS.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

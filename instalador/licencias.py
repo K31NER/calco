@@ -18,7 +18,7 @@ for i in sorted(vistos,key=lambda i:pk[i]["name"]):
     if not fs: sin.append(n)
     for f in fs: textos.setdefault(open(f,encoding="utf8",errors="replace").read().strip(),[]).append(n)
 with open(sys.argv[1],"w",encoding="utf8") as o:
-    o.write("Calco tiene licencia MIT (ver LICENSE). Incluye estas bibliotecas, cada una con la suya.\n\n")
+    o.write("El código de Calco tiene licencia MIT (ver LICENCIA.txt). calco-ia.exe incluye TinyASR y se distribuye con GPL-3.0 (ver LICENCIA-GPL-3.0.txt).\nCódigo completo: https://github.com/K31NER/calco\n\nEstas son las bibliotecas que incluye, cada una con su licencia.\n\n")
     if sin: o.write("Sin texto propio en su paquete; vale la licencia indicada:\n"+"\n".join("  "+s for s in sin)+"\n\n")
     o.write("Iconos: Lucide (ISC, https://lucide.dev/license) y Simple Icons (CC0-1.0).\n")
     for t,ns in textos.items(): o.write("\n"+"="*78+"\n"+"\n".join(dict.fromkeys(ns))+"\n"+"-"*78+"\n"+t+"\n")
