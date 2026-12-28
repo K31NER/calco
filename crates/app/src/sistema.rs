@@ -2,7 +2,11 @@
 
 use std::{
     ffi::OsString,
-    os::windows::{ffi::OsStringExt, io::AsRawHandle, process::CommandExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        io::AsRawHandle,
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command},
     ptr::{null, null_mut},
@@ -21,8 +25,8 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices},
-        Shell::{FOLDERID_Desktop, FOLDERID_Downloads, SHGetKnownFolderPath},
-        WindowsAndMessaging::{GetCursorPos, GetWindowRect},
+        Shell::{FOLDERID_Desktop, FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW},
+        WindowsAndMessaging::{GetCursorPos, GetWindowRect, SW_SHOWNORMAL},
     },
 };
 use windows_sys::core::{GUID, PCWSTR, w};
@@ -108,6 +112,11 @@ pub(crate) fn rectangulo(h: HWND) -> ((i32, i32), (i32, i32)) {
 /// El monitor donde está una ventana.
 pub(crate) fn monitor_de(h: HWND) -> Monitor {
     monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
+}
+
+pub(crate) fn monitor_del_cursor() -> Monitor {
+    let (x, y) = cursor();
+    monitor(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
 }
 
 /// Dónde dejar una ventana ya abierta que cambia de tamaño.
@@ -197,6 +206,17 @@ pub fn programa(ruta: &Path) -> Command {
     let mut c = Command::new(ruta);
     c.creation_flags(CREATE_NO_WINDOW);
     c
+}
+
+/// Con su programa de siempre; si no tiene ninguno, lo señala en el Explorador.
+pub fn abrir_archivo(r: &Path) {
+    let ruta: Vec<u16> = r.as_os_str().encode_wide().chain([0]).collect();
+    let hecho = unsafe { ShellExecuteW(null_mut(), w!("open"), ruta.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    // Por debajo de 32 son errores.
+    if hecho as usize <= 32 {
+        // El Explorador no entiende las comillas que pone Rust.
+        let _ = programa("explorer.exe".as_ref()).raw_arg(format!("/select,\"{}\"", r.display())).spawn();
+    }
 }
 
 const ARRANQUE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");

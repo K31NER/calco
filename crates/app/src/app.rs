@@ -4,8 +4,9 @@
 //! solo mandan avisos con [`en_la_ventana`].
 
 mod ayudas;
-mod captura;
+pub(crate) mod captura;
 mod carpetas;
+mod flotante;
 mod medios;
 mod visor;
 
@@ -59,6 +60,13 @@ pub fn en_la_ventana(f: impl FnOnce(&Rc<App>) + Send + 'static) {
             f(&app);
         }
     });
+}
+
+/// Windows se apaga: al volver de aquí se acaba Calco.
+pub(crate) fn apagar() {
+    if let Some(app) = APP.with_borrow(Clone::clone) {
+        app.acabar_captura(Duration::from_secs(3));
+    }
 }
 
 /// Lleva al historial algo nuevo. La miniatura se hace en otro hilo, para no parar la ventana.
@@ -193,6 +201,9 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.ayudas.cancelar();
     app.callar();
     app.cerrar_visor();
+    // Terminar puede tardar: que no se quede nada a la vista.
+    app.soltar_flotante();
+    let _ = app.ui.hide();
     app.acabar_captura(Duration::from_secs(5));
     APP.take();
     Ok(())

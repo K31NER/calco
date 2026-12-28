@@ -6,6 +6,7 @@ use std::{
     cell::RefCell,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
@@ -18,8 +19,11 @@ use calco_nucleo::{
 };
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use super::{App, ayudas, en_la_ventana};
-use crate::{ia::Ia, pegar, portapapeles, sistema, ui};
+use super::{
+    App, ayudas, en_la_ventana,
+    flotante::{Estado, Flotante},
+};
+use crate::{ia::Ia, pegar, portapapeles, sistema, ui, ventana};
 
 /// Lo que se espera antes de copiar, para que lo último que copió el usuario llegue a su lista.
 const CORTESIA: Duration = Duration::from_millis(200);
@@ -39,6 +43,12 @@ pub(super) struct Captura {
     marcha: RefCell<Option<Marcha>>,
     /// El que se escribió para la próxima reunión.
     nombre: RefCell<String>,
+    /// El indicador o el marcador. Después, el aviso del final.
+    flotante: RefCell<Option<Rc<Flotante>>>,
+    /// Lo que «Abrir» abre.
+    ultima: RefCell<Option<PathBuf>>,
+    /// Cuándo quitar el aviso del final.
+    fin: Timer,
 }
 
 struct Marcha {
@@ -164,6 +174,7 @@ fn carpeta_de_reuniones(a: &AjustesCaptura, escritorio: Option<PathBuf>) -> Resu
 
 /// Cómo acabó, para contarlo.
 struct Final {
+    bien: bool,
     /// Lo que hay que copiar.
     texto: String,
     /// Dónde quedó la reunión.
@@ -172,7 +183,7 @@ struct Final {
 }
 
 impl App {
-    pub(super) fn conectar_captura(self: &std::rc::Rc<Self>) {
+    pub(super) fn conectar_captura(self: &Rc<Self>) {
         let c = self.ui.global::<ui::Captura>();
         let app = self.clone();
         c.on_abrir(move || app.abrir_hoja_de_captura());
@@ -277,6 +288,49 @@ impl App {
         self.con_foco.set(false);
         pegar::volver(self.destino.get());
         self.cerrar();
+        self.mostrar_flotante(self.ajustes.borrow().captura.marcador);
+    }
+
+    /// El marcador o el indicador, según se pida.
+    pub(super) fn mostrar_flotante(&self, marcador: bool) {
+        let Some(reunion) = self.captura.marcha.borrow().as_ref().map(|m| m.ajustes.modo == Modo::Reunion) else {
+            return;
+        };
+        self.captura.fin.stop();
+        let a = self.ajustes.borrow();
+        let oscuro = ventana::oscuro(a.tema);
+        let nuevo = if marcador {
+            Flotante::marcador(oscuro, reunion, a.captura.lado, a.captura.sitio)
+        } else {
+            Flotante::indicador(oscuro)
+        };
+        drop(a);
+        match nuevo {
+            Ok(f) => drop(self.captura.flotante.replace(Some(f))),
+            Err(e) => {
+                // No se graba sin que se vea.
+                self.captura.marcha.take();
+                self.contar(format!("No se pudo enseñar la grabación, así que no se graba: {e:#}"));
+            }
+        }
+        self.pintar_captura();
+    }
+
+    pub(super) fn recordar_marcador(&self, sitio: f32) {
+        self.ajustes.borrow_mut().captura.sitio = Some(sitio);
+        self.guardar_ajustes();
+    }
+
+    pub(super) fn abrir_reunion(&self) {
+        if let Some(r) = self.captura.ultima.take() {
+            sistema::abrir_archivo(&r);
+        }
+        self.captura.flotante.take();
+    }
+
+    pub(super) fn soltar_flotante(&self) {
+        self.captura.fin.stop();
+        self.captura.flotante.take();
     }
 
     /// Atiende lo que haya mandado `calco-ia`.
@@ -355,7 +409,7 @@ impl App {
         if let Err(e) = hecho {
             // Sin archivo no hay reunión que grabar.
             self.captura.marcha.take();
-            return self.contar_captura(format!("{e:#}"), None);
+            return self.contar_captura(format!("{e:#}"), false, None);
         }
         self.guardar_reunion();
         if let Some(a) = aviso {
@@ -454,13 +508,14 @@ impl App {
         m.reloj.stop();
         let Some(mut r) = m.reunion else {
             let texto = junto(m.oido);
+            let bien = fallo.is_none() && !texto.is_empty();
             let aviso = match (fallo, texto.is_empty()) {
                 (Some(e), true) => e,
                 (Some(_), false) => "La grabación se cortó. Lo que había está copiado".into(),
                 (None, true) => "No se oyó ninguna voz".into(),
                 (None, false) => "Copiado. Pégalo con Ctrl + V".into(),
             };
-            return Some(Final { texto, ruta: None, aviso });
+            return Some(Final { bien, texto, ruta: None, aviso });
         };
         let fin = r.reunion.parar(m.fin.unwrap_or_else(sistema::momento));
         let texto = r.reunion.texto(fin);
@@ -471,25 +526,28 @@ impl App {
             r.archivo = otro.map_err(|_| e)?;
             r.archivo.guardar(&texto).map(drop)
         });
+        let bien = fallo.is_none();
         let aviso = match (guardado, fallo) {
             // Ni ahí: que quede al menos en la lista.
-            (Err(e), _) => return Some(Final { texto, ruta: None, aviso: format!("{e:#}. El texto está copiado") }),
+            (Err(e), _) => {
+                return Some(Final { bien: false, texto, ruta: None, aviso: format!("{e:#}. El texto está copiado") });
+            }
             (_, Some(_)) => "La grabación se cortó. Lo que había está guardado".into(),
             _ => format!("Guardada: {}", r.archivo.nombre()),
         };
-        Some(Final { texto: String::new(), ruta: Some(r.archivo.ruta), aviso })
+        Some(Final { bien, texto: String::new(), ruta: Some(r.archivo.ruta), aviso })
     }
 
     fn entregar_captura(&self, fallo: Option<String>) {
         let Some(f) = self.soltar_captura(fallo) else { return };
         self.pintar_captura();
         if f.texto.is_empty() {
-            return self.contar_captura(f.aviso, f.ruta);
+            return self.contar_captura(f.aviso, f.bien, f.ruta);
         }
         Timer::single_shot(CORTESIA, move || {
-            en_la_ventana(move |app| {
-                let aviso = app.copiar_captura(&f.texto).map_or_else(|e| format!("{e:#}"), |()| f.aviso);
-                app.contar_captura(aviso, None);
+            en_la_ventana(move |app| match app.copiar_captura(&f.texto) {
+                Ok(()) => app.contar_captura(f.aviso, f.bien, None),
+                Err(e) => app.contar_captura(format!("{e:#}"), false, None),
             });
         });
     }
@@ -528,8 +586,12 @@ impl App {
         }
     }
 
-    /// Algo que conviene saber mientras se graba.
+    /// Algo que conviene saber mientras se graba. En el marcador no cabe: sale el indicador.
     fn avisar_captura(&self, t: String) {
+        let marcador = self.captura.flotante.borrow().as_ref().is_some_and(|f| f.es_marcador());
+        if marcador {
+            self.mostrar_flotante(false);
+        }
         if let Some(m) = &mut *self.captura.marcha.borrow_mut() {
             m.ultimo = t.clone();
         }
@@ -537,21 +599,66 @@ impl App {
         self.pintar_captura();
     }
 
-    /// Cómo acabó.
-    fn contar_captura(&self, t: String, _abrir: Option<PathBuf>) {
-        self.contar(t);
+    /// Cómo acabó. Se quita solo.
+    fn contar_captura(&self, t: String, bien: bool, abrir: Option<PathBuf>) {
+        // Leerlo cuesta más cuanto más largo es.
+        let minimo = Duration::from_secs(if abrir.is_some() { 8 } else { 4 });
+        let dura = minimo.max(Duration::from_millis(80 * t.chars().count() as u64));
+        let con_abrir = abrir.is_some();
+        self.captura.ultima.replace(abrir);
+        let puesto = self.captura.flotante.borrow().clone().filter(|f| !f.es_marcador());
+        let f = puesto.map_or_else(|| Flotante::indicador(ventana::oscuro(self.ajustes.borrow().tema)), Ok);
+        match f {
+            Ok(f) => {
+                f.avisar(&t, bien, con_abrir);
+                self.captura.flotante.replace(Some(f));
+                self.captura.fin.start(TimerMode::SingleShot, dura, || {
+                    en_la_ventana(|app| drop(app.captura.flotante.take()));
+                });
+            }
+            Err(_) => self.contar(t),
+        }
     }
 
     fn pintar_captura(&self) {
         let c = self.ui.global::<ui::Captura>();
-        match &*self.captura.marcha.borrow() {
-            Some(m) => {
-                c.set_fase(m.fase as i32);
-                c.set_reunion(m.ajustes.modo == Modo::Reunion);
-                c.set_tiempo(reloj(m.crono.van()).into());
-            }
-            None => c.set_fase(Fase::Nada as i32),
+        let e = match &*self.captura.marcha.borrow() {
+            Some(m) => m.estado(),
+            None => return c.set_fase(Fase::Nada as i32),
+        };
+        c.set_fase(e.fase);
+        c.set_reunion(e.reunion);
+        c.set_tiempo((&e.tiempo).into());
+        if let Some(f) = &*self.captura.flotante.borrow() {
+            f.poner(&e);
         }
+    }
+}
+
+impl Marcha {
+    fn estado(&self) -> Estado {
+        let reunion = self.ajustes.modo == Modo::Reunion;
+        let nota = match (&self.reunion, self.fase) {
+            (_, Fase::Pausada) => " en pausa".into(),
+            (Some(r), _) => format!(" · guardado hace {} s", r.guardado.elapsed().as_secs()),
+            (None, _) => format!(" de {}:00", self.ajustes.tope),
+        };
+        let frase = match self.fase {
+            Fase::Pausada => "No se está grabando".into(),
+            _ if self.ultimo.is_empty() => "Escuchando…".into(),
+            // Con la pausa al lado queda menos sitio.
+            _ => ultimas(&self.ultimo, if reunion { 34 } else { 42 }),
+        };
+        Estado { fase: self.fase as i32, reunion, tiempo: reloj(self.crono.van()), nota, frase }
+    }
+}
+
+/// El final de una frase larga, sin partir palabras.
+pub(crate) fn ultimas(t: &str, max: usize) -> String {
+    let sobran = t.chars().count().saturating_sub(max);
+    match t.char_indices().nth(sobran) {
+        Some((i, _)) if sobran > 0 => format!("…{}", t[i..].split_once(' ').map_or(&t[i..], |x| x.1)),
+        _ => t.into(),
     }
 }
 
@@ -638,6 +745,8 @@ mod tests {
         let f = |inicio_ms, t: &str| Frase { quien: Quien::Pc, inicio_ms, texto: t.into() };
         assert_eq!(junto(vec![f(9, " Dos. "), f(1, "Uno."), f(3, " ")]), "Uno. Dos.");
         assert_eq!(junto(vec![]), "");
+        assert_eq!((ultimas("uno dos", 7), ultimas("uno dos tres", 7)), ("uno dos".into(), "…tres".into()));
+        assert_eq!(ultimas(&"ñ".repeat(9), 4), "…ññññ");
         for (s, t) in [(0, "0:00"), (84, "1:24"), (3599, "59:59"), (3723, "1:02:03")] {
             assert_eq!(reloj(Duration::from_secs(s)), t);
         }

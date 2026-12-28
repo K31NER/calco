@@ -1,7 +1,7 @@
 //! Lo que enseña la ventana: filas, medidas y ajustes.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf, Prefix},
     rc::Rc,
@@ -22,8 +22,15 @@ use slint::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::HWND, Graphics::Dwm::*, Storage::FileSystem::GetDriveTypeW, System::Registry::*,
-        System::WindowsProgramming::DRIVE_REMOTE, UI::Controls::MARGINS, UI::WindowsAndMessaging::*,
+        Foundation::HWND,
+        Graphics::Dwm::*,
+        Graphics::Gdi::{CreateRectRgn, SetWindowRgn},
+        Storage::FileSystem::GetDriveTypeW,
+        System::Registry::*,
+        System::WindowsProgramming::DRIVE_REMOTE,
+        UI::Controls::MARGINS,
+        UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        UI::WindowsAndMessaging::*,
     },
     w,
 };
@@ -313,9 +320,66 @@ pub fn idiomas(a: &Ajustes, modelos: &Path, todos: bool) -> Vec<ui::Opcion> {
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
 pub fn preparar_slint() -> Result<()> {
     slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|a| a.with_skip_taskbar(true).with_transparent(true))
+        .with_winit_window_attributes_hook(|a| {
+            a.with_skip_taskbar(true).with_transparent(true).with_active(!SIN_ACTIVAR.get())
+        })
         .select()?;
     Ok(())
+}
+
+thread_local! {
+    static SIN_ACTIVAR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Crea una ventana que al aparecer no se queda con el foco.
+pub(crate) fn sin_activar<V: ComponentHandle>(
+    nueva: impl FnOnce() -> Result<V, slint::PlatformError>,
+) -> Result<V, slint::PlatformError> {
+    SIN_ACTIVAR.set(true);
+    let v = nueva();
+    if let Ok(v) = &v {
+        // Slint prepara la ventana la primera vez que se le pide.
+        v.window();
+    }
+    SIN_ACTIVAR.set(false);
+    v
+}
+
+/// Tampoco al pulsarla. Siempre encima y fuera de Alt + Tab.
+pub(crate) fn sin_foco(h: HWND) {
+    const COMO: u32 = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    unsafe {
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | COMO as isize);
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+
+/// Deja a la vista, y al ratón, solo este trozo de arriba de la ventana.
+pub(crate) fn cinta(h: HWND, desde: i32, (ancho, alto): (i32, i32)) {
+    // Desde aquí la región es de Windows.
+    unsafe { SetWindowRgn(h, CreateRectRgn(desde, 0, desde + ancho, alto), 1) };
+}
+
+/// Mientras exista esta ventana, al apagar Windows se guarda lo que se esté capturando.
+/// `recortada` si va a llevar [`cinta`]: entonces Windows le pintaría encima una barra de título.
+pub(crate) fn vigilar(h: HWND, recortada: bool) {
+    unsafe extern "system" fn mirar(h: HWND, m: u32, w: usize, l: isize, id: usize, recortada: usize) -> isize {
+        unsafe {
+            match m {
+                // El nombre y el icono ya los tiene; ponerlos otra vez también la pinta.
+                WM_NCPAINT | WM_SETTEXT | WM_SETICON if recortada != 0 => return 0,
+                // Con -1 no la repinta.
+                WM_NCACTIVATE if recortada != 0 => return DefSubclassProc(h, m, w, -1),
+                WM_ENDSESSION if w != 0 => crate::app::apagar(),
+                WM_NCDESTROY => {
+                    RemoveWindowSubclass(h, Some(mirar), id);
+                }
+                _ => {}
+            }
+            DefSubclassProc(h, m, w, l)
+        }
+    }
+    unsafe { SetWindowSubclass(h, Some(mirar), 1, recortada.into()) };
 }
 
 /// Lleva los datos del núcleo a la ventana.
@@ -504,7 +568,7 @@ pub fn hwnd(v: &slint::Window) -> Option<HWND> {
     .flatten()
 }
 
-fn oscuro(t: Tema) -> bool {
+pub(crate) fn oscuro(t: Tema) -> bool {
     match t {
         Tema::Oscuro => true,
         Tema::Claro => false,
