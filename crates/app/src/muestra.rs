@@ -1,12 +1,13 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|traducir|origen|destinos|retraducir|archivo|descarga|formatos|fallo] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|color|paleta|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|traducir|origen|destinos|retraducir|archivo|descarga|formatos|fallo] [archivo.png]`
+//! El color de Calco es `windows` o su código: `calco --muestra ajustes 2f9e5f`.
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::Result;
-use calco_nucleo::{Ajustes, Elemento, Guardados, Limpieza, Tipo};
+use calco_nucleo::{Ajustes, Elemento, Guardados, Limpieza, Tipo, leer_color};
 use slint::{
     ComponentHandle,
     platform::{PointerEventButton, WindowEvent},
@@ -188,6 +189,9 @@ pub fn correr(args: &[String]) -> Result<()> {
     if hay("dias") {
         ajustes.limpieza = Limpieza::CadaDias(4);
     }
+    for c in args.iter().filter(|a| *a == "windows" || leer_color(a).is_some()) {
+        ventana::cambiar(&mut ajustes, "color", c);
+    }
     let vista = Vista::nueva(&ui);
     vista.poner_ajustes(&ajustes);
     vista.poner_convertibles(["pdf", "m4a"].map(String::from).into());
@@ -205,13 +209,18 @@ pub fn correr(args: &[String]) -> Result<()> {
         ("idiomas", "idioma"),
         ("todos", "idioma"),
         ("memoria", "reposo"),
+        ("paleta", "color"),
     ];
     let menu = menus.into_iter().find(|(que, _)| hay(que));
     ui.global::<crate::ui::Opciones>().on_idiomas(|todos| {
         let v = ventana::idiomas(&Ajustes::default(), std::path::Path::new("C:/no/existe"), todos);
         slint::ModelRc::new(slint::VecModel::from(v))
     });
-    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || menu.is_some() || hay("dias") { 2 } else { 0 });
+    ui.set_pestana(if hay("ajustes") || hay("color") || hay("sinfilee") || menu.is_some() || hay("dias") {
+        2
+    } else {
+        0
+    });
     guardados(&ui, &hay)?;
     ayuda(&ui, &hay);
     ui.global::<crate::ui::Opciones>().set_filee(!hay("sinfilee"));

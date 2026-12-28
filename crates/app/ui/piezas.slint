@@ -276,6 +276,288 @@ export component Selector inherits Pulsable {
     }
 }
 
+// Un color que se puede elegir.
+export component Punto inherits Pulsable {
+    in property <brush> fondo;
+    in property <bool> elegido;
+    width: 20px;
+    height: 20px;
+    radio: 10px;
+    accessible-checkable: true;
+    accessible-checked: elegido;
+    Rectangle {
+        border-radius: 10px;
+        background: root.fondo;
+    }
+    // Como en los colores de las carpetas.
+    if root.elegido: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        border-width: 2px;
+        border-color: Tema.texto;
+    }
+    @children
+}
+
+component Tirador inherits Rectangle {
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border-width: 3px;
+    border-color: white;
+    drop-shadow-blur: 4px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: #00000077;
+}
+
+// Se ve al llegar con el teclado, como en los botones.
+component Contorno inherits Rectangle {
+    x: -3px;
+    y: -3px;
+    border-radius: 12px;
+    border-width: 2px;
+    border-color: Tema.acento;
+}
+
+// Un color cualquiera: cuadro de intensidad y luz, tono y código.
+export component Paleta inherits Rectangle {
+    in property <string> titulo;
+    // El de «actual», ya escrito.
+    in property <string> codigo;
+    in property <length> alto-cuadro: 150px;
+    property <float> tono;
+    property <float> intensidad;
+    property <float> luz;
+    property <bool> con-teclado;
+    out property <color> actual: hsv(tono, intensidad, luz);
+    property <color> puro: hsv(tono, 1, 1);
+    // Mientras se arrastra, y al soltar.
+    callback probado(color);
+    callback elegido(color);
+    callback escrito(string);
+    callback cerrar();
+    public function poner(c: color) {
+        // Un gris no tiene tono: se conserva el que había.
+        if (c.to-hsv().saturation > 0) {
+            root.tono = c.to-hsv().hue;
+        }
+        root.intensidad = c.to-hsv().saturation;
+        root.luz = c.to-hsv().value;
+    }
+    function mover(ds: float, dv: float, dt: float) {
+        root.con-teclado = true;
+        root.intensidad = clamp(root.intensidad + ds, 0, 1);
+        root.luz = clamp(root.luz + dv, 0, 1);
+        root.tono = clamp(root.tono + dt, 0, 359);
+        root.probado(root.actual);
+    }
+    height: cosas.preferred-height;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: Tema.borde;
+    background: Tema.menu;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000057;
+    forward-focus: teclas-cuadro;
+    TouchArea { }
+    cosas := VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+        HorizontalLayout {
+            // Del color que se está eligiendo: así se ve cómo queda.
+            Text {
+                horizontal-stretch: 1;
+                text: root.titulo;
+                color: Tema.acento;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            BotonIcono {
+                icono: @image-url("iconos/x.svg");
+                nombre: "Cerrar";
+                pulsado => { root.cerrar(); }
+            }
+        }
+        cuadro := Rectangle {
+            height: root.alto-cuadro;
+            accessible-role: slider;
+            accessible-label: "Intensidad y luz";
+            accessible-value: root.codigo;
+            Rectangle {
+                border-radius: 9px;
+                background: @linear-gradient(90deg, white 0%, root.puro 100%);
+            }
+            Rectangle {
+                border-radius: 9px;
+                background: @linear-gradient(180deg, #00000000 0%, #000000 100%);
+            }
+            teclas-cuadro := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == Key.LeftArrow) {
+                        root.mover(-0.02, 0, 0);
+                    } else if (e.text == Key.RightArrow) {
+                        root.mover(0.02, 0, 0);
+                    } else if (e.text == Key.UpArrow) {
+                        root.mover(0, 0.02, 0);
+                    } else if (e.text == Key.DownArrow) {
+                        root.mover(0, -0.02, 0);
+                    } else if (e.text == Key.Return) {
+                        root.cerrar();
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
+                key-released(e) => {
+                    if (e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                        root.elegido(root.actual);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            raton-cuadro := TouchArea {
+                function ir() {
+                    root.con-teclado = false;
+                    root.intensidad = clamp(self.mouse-x / self.width, 0, 1);
+                    root.luz = 1 - clamp(self.mouse-y / self.height, 0, 1);
+                    root.probado(root.actual);
+                }
+                mouse-cursor: crosshair;
+                moved => { self.ir(); }
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        teclas-cuadro.focus();
+                        self.ir();
+                    } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                        root.elegido(root.actual);
+                    }
+                }
+            }
+            Tirador {
+                x: clamp(parent.width * root.intensidad - 9px, 1px, parent.width - 19px);
+                y: clamp(parent.height * (1 - root.luz) - 9px, 1px, parent.height - 19px);
+                background: root.actual;
+            }
+            if teclas-cuadro.has-focus && root.con-teclado: Contorno {
+                width: parent.width + 6px;
+                height: parent.height + 6px;
+            }
+        }
+        Rectangle {
+            height: 18px;
+            accessible-role: slider;
+            accessible-label: "Tono";
+            accessible-value: round(root.tono);
+            accessible-value-minimum: 0;
+            accessible-value-maximum: 359;
+            Rectangle {
+                height: 12px;
+                border-radius: 6px;
+                background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+            }
+            teclas-tono := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == Key.LeftArrow || e.text == Key.DownArrow) {
+                        root.mover(0, 0, -3);
+                    } else if (e.text == Key.RightArrow || e.text == Key.UpArrow) {
+                        root.mover(0, 0, 3);
+                    } else if (e.text == Key.Return) {
+                        root.cerrar();
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
+                key-released(e) => {
+                    if (e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                        root.elegido(root.actual);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            raton-tono := TouchArea {
+                function ir() {
+                    root.con-teclado = false;
+                    root.tono = 359 * clamp((self.mouse-x - 9px) / (self.width - 18px), 0, 1);
+                    root.probado(root.actual);
+                }
+                mouse-cursor: pointer;
+                moved => { self.ir(); }
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        teclas-tono.focus();
+                        self.ir();
+                    } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                        root.elegido(root.actual);
+                    }
+                }
+            }
+            Tirador {
+                x: (parent.width - 18px) * root.tono / 359;
+                y: 0;
+                background: root.puro;
+            }
+            if teclas-tono.has-focus && root.con-teclado: Contorno {
+                width: parent.width + 6px;
+                height: parent.height + 6px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 9px;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 9px;
+                background: root.actual;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: entrada.has-focus ? Tema.acento : Tema.borde;
+                background: Tema.campo;
+                property <string> escrito: root.codigo;
+                changed escrito => {
+                    if (!entrada.has-focus) {
+                        entrada.text = self.escrito;
+                    }
+                }
+                init => { entrada.text = self.escrito; }
+                Rectangle {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    clip: true;
+                    entrada := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        single-line: true;
+                        color: Tema.texto;
+                        font-family: Tema.mono;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        accessible-label: "Código del color";
+                        edited => { root.escrito(self.text); }
+                        accepted => { root.cerrar(); }
+                        // Lo que no era un color no se queda escrito.
+                        changed has-focus => {
+                            if (!self.has-focus) {
+                                self.text = root.codigo;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component Barra inherits Rectangle {
     in property <length> desplazado;
     in property <length> total;

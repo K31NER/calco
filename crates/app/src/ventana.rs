@@ -9,7 +9,8 @@ use std::{
 
 use anyhow::Result;
 use calco_nucleo::{
-    Ajustes, Atajo, Color, Diseno, Elemento, Limpieza, MARCA, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
+    Ajustes, Atajo, Color, Diseno, Elemento, Limpieza, MARCA, Medio, Reposo, Salida, Tamano, Tema, Tipo, contraste,
+    en_la_web,
     ia::{Paquete, Transcriptor, Voz},
     idiomas::{VERSOR, paquete_de},
     leer_color,
@@ -322,6 +323,16 @@ impl Vista {
         });
         ui.global::<ui::Opciones>()
             .on_posicion(|v, valor| v.iter().position(|o| o.valor == valor).map_or(-1, |i| i as i32));
+        let o = ui.global::<ui::Opciones>();
+        o.on_codigo(|c| codigo(c).into());
+        o.on_es_color(|t| leer_color(&t).is_some());
+        let debil = ui.as_weak();
+        o.on_probar_color(move |c| {
+            let (Some(ui), Some(c)) = (debil.upgrade(), leer_color(&codigo(c))) else { return };
+            let t = ui.global::<ui::Tema>();
+            let (en_oscuro, en_claro) = Color::Otro(c).acentos(None);
+            t.set_acento(pintura(if t.get_oscuro() { en_oscuro } else { en_claro }));
+        });
         Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default(), convertibles: RefCell::default() }
     }
 
@@ -415,6 +426,16 @@ impl Vista {
         o.set_idioma(idioma.into());
         o.set_idioma_nombre(nombre.into());
         o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
+        let windows = sistema::acento_de_windows();
+        o.set_color(match a.color {
+            Color::Calco => "calco".into(),
+            Color::Windows => "windows".into(),
+            Color::Otro(c) => codigo(pintura(c)).into(),
+        });
+        o.set_color_elegido(pintura(a.color.elegido(windows)));
+        let suyo = Color::Windows.elegido(windows);
+        o.set_color_windows(pintura(suyo));
+        o.set_sobre_windows(pintura(if contraste(suyo, 0xffffff) >= 2.5 { 0xffffff } else { 0x1a1b1e }));
         o.set_version(env!("CARGO_PKG_VERSION").into());
         o.set_arranque(if a.arranque.unwrap_or(true) { "si" } else { "no" }.into());
         let (salida, donde) = match &a.salida {
@@ -450,6 +471,11 @@ pub(crate) fn tenir(t: &ui::Tema, a: &Ajustes) {
     let (en_oscuro, en_claro) = a.color.acentos(sistema::acento_de_windows());
     t.set_oscuro(oscuro);
     t.set_acento(pintura(if oscuro { en_oscuro } else { en_claro }));
+}
+
+/// Como se escribe: «#RRGGBB».
+fn codigo(c: slint::Color) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue())
 }
 
 fn pintura(c: u32) -> slint::Color {

@@ -1,5 +1,5 @@
 import { Tema } from "tema.slint";
-import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
+import { Boton, Fila, Icono, Paleta, Pestanas } from "piezas.slint";
 import { Acciones, Listado, Sonido } from "listado.slint";
 import { Visor } from "visor.slint";
 import { Menu, Menus, Opciones, PaginaAjustes } from "ajustes.slint";
@@ -350,7 +350,33 @@ export component Principal inherits Window {
         if Ayuda.estado != 0 && !Opciones.acerca: PaginaAyuda { }
         if Opciones.acerca: PaginaAcerca { }
 
-        if root.menu: TouchArea {
+        if Menus.abierto == "color": TouchArea {
+            clicked => { root.cerrar-menu(); }
+            scroll-event(e) => { return accept; }
+            paleta := Paleta {
+                x: 11px;
+                y: parent.height - self.height - 11px;
+                width: parent.width - 22px;
+                // En la ventana pequeña no tapa el renglón del color.
+                alto-cuadro: clamp(parent.height - 342px, 88px, 150px);
+                titulo: "Color de Calco";
+                codigo: Opciones.codigo(self.actual);
+                init => {
+                    self.poner(Opciones.color-elegido);
+                    self.focus();
+                }
+                probado(c) => { Opciones.probar-color(c); }
+                elegido(c) => { Opciones.cambiar("color", Opciones.codigo(c)); }
+                escrito(t) => {
+                    if (Opciones.es-color(t)) {
+                        Opciones.cambiar("color", t);
+                        self.poner(Opciones.color-elegido);
+                    }
+                }
+                cerrar => { root.cerrar-menu(); }
+            }
+        }
+        if root.menu && Menus.abierto != "color": TouchArea {
             clicked => { Menus.cerrar(); }
             scroll-event(e) => {
                 Menus.cerrar();

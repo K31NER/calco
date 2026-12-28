@@ -3,13 +3,13 @@
 use std::{cell::RefCell, rc::Rc};
 
 use calco_app::{
-    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Menus, Opciones, Principal},
+    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Menus, Opciones, Principal, Tema},
     ventana::{Vista, idiomas_al_traducir},
 };
-use calco_nucleo::{Elemento, Tipo};
+use calco_nucleo::{Ajustes, Elemento, Tipo};
 use slint::{
     ComponentHandle, ModelRc, SharedString, VecModel,
-    platform::{Key, Platform, WindowAdapter, WindowEvent, software_renderer::*},
+    platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent, software_renderer::*},
 };
 
 struct EnMemoria(Rc<MinimalSoftwareWindow>);
@@ -126,6 +126,7 @@ fn se_maneja_con_el_teclado() {
     assert_eq!(dicho().len(), 1, "al cerrarla se vuelve al buscador");
 
     los_idiomas_de_la_traduccion(&ui, &v);
+    el_color_se_ve_al_momento_y_se_guarda_al_soltar(&ui, &v);
     dicho();
 
     // Guardados: dos carpetas por fila y, debajo, los textos.
@@ -274,6 +275,70 @@ fn los_idiomas_de_la_traduccion(ui: &Principal, v: &MinimalSoftwareWindow) {
     y.set_traduccion(false);
     y.set_estado(0);
     slint::platform::update_timers_and_animations();
+}
+
+fn el_color_se_ve_al_momento_y_se_guarda_al_soltar(ui: &Principal, v: &MinimalSoftwareWindow) {
+    let dibujar = || {
+        slint::platform::update_timers_and_animations();
+        v.request_redraw();
+        let mut lienzo = vec![PremultipliedRgbaColor::default(); 364 * 500];
+        v.draw_if_needed(|r| _ = r.render(&mut lienzo, 364));
+        slint::platform::update_timers_and_animations();
+    };
+    let vista = Vista::nueva(ui);
+    vista.poner_ajustes(&Ajustes { tema: calco_nucleo::Tema::Oscuro, ..Default::default() });
+    let (o, m, t) = (ui.global::<Opciones>(), ui.global::<Menus>(), ui.global::<Tema>());
+    let guardado: Rc<RefCell<Vec<String>>> = Rc::default();
+    let g = guardado.clone();
+    o.on_cambiar(move |clave, c| g.borrow_mut().push(format!("{clave} {c}")));
+    let guardado = || std::mem::take(&mut *guardado.borrow_mut());
+    ui.set_pestana(2);
+    dibujar();
+    ui.invoke_abrir_menu("color".into());
+    dibujar();
+    dibujar();
+
+    // Con las flechas: al soltar la tecla.
+    let marca = t.get_acento();
+    let baja: SharedString = Key::DownArrow.into();
+    for _ in 0..5 {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: baja.clone() });
+    }
+    assert!(t.get_acento() != marca && guardado().is_empty());
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: baja });
+    assert_eq!(guardado(), ["color #CB4D29"]);
+
+    // Con el ratón, en el cuadro y hasta fuera de él: abajo a la izquierda es negro.
+    let button = PointerEventButton::Left;
+    let en = |x, y| slint::LogicalPosition::new(x, y);
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position: en(200.0, 300.0) });
+    ui.window().dispatch_event(WindowEvent::PointerPressed { position: en(200.0, 300.0), button });
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position: en(5.0, 495.0) });
+    let gris = t.get_acento();
+    assert!(gris.red() == gris.green() && gris.red() > 100, "negro no se leería: {gris:?}");
+    assert!(guardado().is_empty(), "arrastrando no se guarda");
+    ui.window().dispatch_event(WindowEvent::PointerReleased { position: en(5.0, 495.0), button });
+    assert_eq!(guardado(), ["color #000000"]);
+
+    // El código, en cuanto está entero.
+    ui.window().dispatch_event(WindowEvent::PointerPressed { position: en(200.0, 462.0), button });
+    ui.window().dispatch_event(WindowEvent::PointerReleased { position: en(200.0, 462.0), button });
+    let tecla = |t: SharedString| {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+    };
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+    tecla("a".into());
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+    for c in "7c3aed".chars() {
+        assert!(guardado().is_empty());
+        tecla(c.into());
+    }
+    assert_eq!(guardado(), ["color 7c3aed"]);
+
+    tecla(Key::Escape.into());
+    assert_eq!((m.get_abierto().as_str(), ui.get_pestana()), ("", 2), "Esc solo cierra la paleta");
+    ui.invoke_preparar();
 }
 
 /// Enter y Supr deben actuar sobre lo que el usuario eligió, aunque la lista se mueva.
