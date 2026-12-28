@@ -6,6 +6,7 @@ mod fondo;
 mod imagen;
 mod sonido;
 mod texto;
+mod tiny;
 mod traducir;
 mod traer;
 mod transcribir;
@@ -23,6 +24,7 @@ pub struct Taller {
     /// La carpeta del usuario, donde puede haber modelos ya descargados.
     usuario: Option<PathBuf>,
     ocria: Option<ocria::OcriaEngine>,
+    tiny: Option<tiny::Tiny>,
     whistle: Option<transcribir::Whistle>,
     cohere: Option<transcribir::Cohere>,
     versor: Option<traducir::Versor>,
@@ -38,6 +40,7 @@ impl Taller {
             modelos,
             usuario,
             ocria: None,
+            tiny: None,
             whistle: None,
             cohere: None,
             versor: None,
@@ -70,15 +73,19 @@ impl Taller {
                 })?;
                 Some(imagen::leer(m, adjunto)?)
             }
-            Peticion::Transcribir { ruta, con } => {
+            Peticion::Transcribir { ruta, con, idioma } => {
                 let pcm = audio::leer(&ruta)?;
-                let dir = self.carpeta(Paquete::Whistle);
-                let w = cargar(&mut self.whistle, || transcribir::Whistle::abrir(&dir))?;
                 Some(match con {
-                    Transcriptor::Tiny => anyhow::bail!("todavía no"),
-                    Transcriptor::Whistle => w.transcribir(&pcm, avance)?,
+                    Transcriptor::Tiny => {
+                        let idioma = idioma.ok_or_else(|| anyhow!("TinyASR necesita saber el idioma"))?;
+                        // El de otro paquete se suelta antes de cargar: no caben dos sin necesidad.
+                        self.tiny.take_if(|t| !t.sirve(&idioma));
+                        cargar(&mut self.tiny, || tiny::Tiny::abrir(&self.modelos, &idioma))?
+                            .transcribir(&pcm, &idioma, avance)?
+                    }
+                    Transcriptor::Whistle => self.whistle()?.transcribir(&pcm, idioma.as_deref(), avance)?,
                     Transcriptor::Cohere => {
-                        let idioma = w.idioma(&pcm)?;
+                        let idioma = idioma.map_or_else(|| self.whistle()?.idioma(&pcm), Ok)?;
                         self.runtime()?;
                         let dir = self.carpeta(Paquete::Cohere);
                         cargar(&mut self.cohere, || transcribir::Cohere::abrir(&dir))?
@@ -116,6 +123,11 @@ impl Taller {
             }
             Peticion::Bajar { .. } => None,
         })
+    }
+
+    fn whistle(&mut self) -> Result<&mut transcribir::Whistle> {
+        let dir = self.carpeta(Paquete::Whistle);
+        cargar(&mut self.whistle, || transcribir::Whistle::abrir(&dir))
     }
 
     fn carpeta(&self, p: Paquete) -> PathBuf {

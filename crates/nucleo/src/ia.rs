@@ -52,6 +52,8 @@ pub enum Peticion {
     Transcribir {
         ruta: PathBuf,
         con: Transcriptor,
+        /// `None` es que lo adivine, si el modelo sabe.
+        idioma: Option<String>,
     },
     Traducir {
         texto: String,
@@ -83,19 +85,24 @@ pub enum Peticion {
 
 impl Peticion {
     /// Los modelos que necesita.
-    pub fn paquetes(&self) -> &[Paquete] {
+    pub fn paquetes(&self) -> Vec<Paquete> {
         use Paquete::*;
         match self {
-            Peticion::SacarTexto => &[Motor, Ocria],
-            Peticion::Transcribir { con: Transcriptor::Tiny, .. } => &[TinyComun],
-            Peticion::Transcribir { con: Transcriptor::Whistle, .. } => &[Whistle],
-            // Whistle reconoce el idioma, que Cohere necesita saber.
-            Peticion::Transcribir { con: Transcriptor::Cohere, .. } => &[Motor, Whistle, Cohere],
-            Peticion::Traducir { .. } => &[Motor, Versor],
-            Peticion::Escuchar { con: Voz::Windows, .. } | Peticion::Reproducir { .. } | Peticion::Traer { .. } => &[],
-            Peticion::Escuchar { con: Voz::Supertonic, .. } => &[Motor, Supertonic],
-            Peticion::QuitarFondo { .. } => &[Motor, Fondo],
-            Peticion::Bajar { paquetes } => paquetes,
+            Peticion::SacarTexto => vec![Motor, Ocria],
+            Peticion::Transcribir { con: Transcriptor::Tiny, idioma, .. } => {
+                [TinyComun].into_iter().chain(idioma.as_deref().and_then(idiomas::paquete_de)).collect()
+            }
+            Peticion::Transcribir { con: Transcriptor::Whistle, .. } => vec![Whistle],
+            // Cohere necesita saber el idioma; si no se eligió, se lo dice Whistle.
+            Peticion::Transcribir { con: Transcriptor::Cohere, idioma: None, .. } => vec![Motor, Whistle, Cohere],
+            Peticion::Transcribir { con: Transcriptor::Cohere, .. } => vec![Motor, Cohere],
+            Peticion::Traducir { .. } => vec![Motor, Versor],
+            Peticion::Escuchar { con: Voz::Windows, .. } | Peticion::Reproducir { .. } | Peticion::Traer { .. } => {
+                vec![]
+            }
+            Peticion::Escuchar { con: Voz::Supertonic, .. } => vec![Motor, Supertonic],
+            Peticion::QuitarFondo { .. } => vec![Motor, Fondo],
+            Peticion::Bajar { paquetes } => paquetes.clone(),
         }
     }
 }
@@ -301,6 +308,19 @@ mod tests {
         assert_eq!((TINY.len(), Tiny(200).archivos().count()), (38, 0));
         // En cada equipo, una sola variante de cada reconocedor.
         assert_eq!(Ocria.archivos().filter(|a| a.nombre.starts_with("rec_latin") && a.vnni.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn hace_falta_el_paquete_del_idioma() {
+        use Paquete::*;
+        let pide = |con, idioma: Option<&str>| {
+            Peticion::Transcribir { ruta: "a".into(), con, idioma: idioma.map(Into::into) }.paquetes()
+        };
+        assert_eq!(pide(Transcriptor::Tiny, Some("fr")), [TinyComun, idiomas::paquete_de("de").unwrap()]);
+        assert_eq!(pide(Transcriptor::Whistle, None), [Whistle]);
+        // Whistle solo hace falta para reconocer el idioma.
+        assert_eq!(pide(Transcriptor::Cohere, None), [Motor, Whistle, Cohere]);
+        assert_eq!(pide(Transcriptor::Cohere, Some("es")), [Motor, Cohere]);
     }
 
     #[test]

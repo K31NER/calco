@@ -297,7 +297,7 @@ mod tests {
         let oir = |b: Vec<u8>| {
             let r = d.path().join("v.wav");
             std::fs::write(&r, b).unwrap();
-            let t = oido.transcribir(&crate::audio::leer(&r).unwrap(), &mut |_| {}).unwrap();
+            let t = oido.transcribir(&crate::audio::leer(&r).unwrap(), None, &mut |_| {}).unwrap();
             println!("{t}");
             t.to_lowercase()
         };

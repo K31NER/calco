@@ -9,7 +9,10 @@ use std::{
     time::Instant,
 };
 
-use calco_nucleo::ia::{Paquete, Peticion, Respuesta, Transcriptor, Voz, enviar, recibir};
+use calco_nucleo::{
+    ia::{Paquete, Peticion, Respuesta, Transcriptor, Voz, enviar, recibir},
+    idiomas::paquete_de,
+};
 
 struct Ia(Child, ChildStdin, BufReader<ChildStdout>);
 
@@ -62,7 +65,7 @@ impl Ia {
 #[ignore = "descarga modelos"]
 fn a_bajar() {
     use Paquete::*;
-    let paquetes = vec![Motor, Ocria, Whistle, Versor, Supertonic, Fondo];
+    let paquetes = vec![Motor, Ocria, Whistle, Versor, Supertonic, Fondo, TinyComun, paquete_de("es").unwrap()];
     assert_eq!(Ia::abrir().pedir(Peticion::Bajar { paquetes: paquetes.clone() }, &[]), Respuesta::Hecho);
     assert!(paquetes.iter().all(|p| p.faltan(&carpeta("CALCO_MODELOS")).is_empty()));
 }
@@ -119,11 +122,31 @@ fn traduce() {
 
 #[test]
 #[ignore = "necesita los modelos"]
+fn tiny_transcribe_en_espanol() {
+    let ruta = carpeta("CALCO_MUESTRAS").join("voz.wav");
+    let p = |ruta: &PathBuf, i: &str| Peticion::Transcribir {
+        ruta: ruta.clone(),
+        con: Transcriptor::Tiny,
+        idioma: Some(i.into()),
+    };
+    let mut ia = Ia::abrir();
+    let uno = ia.texto(p(&ruta, "es"), &[]);
+    assert!(uno.len() > 10);
+    assert_eq!(ia.texto(p(&ruta, "es"), &[]), uno, "dos veces, lo mismo");
+    // Otro idioma del mismo paquete, y uno que no está descargado o no existe.
+    assert!(!matches!(ia.pedir(p(&ruta, "pt"), &[]), Respuesta::Fallo(e) if e.contains("falta")));
+    assert!(matches!(ia.pedir(p(&ruta, "xx"), &[]), Respuesta::Fallo(_)));
+    let callado = carpeta("CALCO_MUESTRAS").join("silencio.wav");
+    assert!(matches!(ia.pedir(p(&callado, "es"), &[]), Respuesta::Fallo(e) if e.contains("ninguna voz")));
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
 fn transcribe_con_whistle() {
     let ruta = carpeta("CALCO_MUESTRAS").join("voz.wav");
     let mut ia = Ia::abrir();
-    assert!(ia.texto(Peticion::Transcribir { ruta, con: Transcriptor::Whistle }, &[]).len() > 10);
-    let no = Peticion::Transcribir { ruta: "C:/no/esta.mp3".into(), con: Transcriptor::Whistle };
+    assert!(ia.texto(Peticion::Transcribir { ruta, con: Transcriptor::Whistle, idioma: None }, &[]).len() > 10);
+    let no = Peticion::Transcribir { ruta: "C:/no/esta.mp3".into(), con: Transcriptor::Whistle, idioma: None };
     assert!(matches!(ia.pedir(no, &[]), Respuesta::Fallo(e) if e.contains("ya no está")));
 }
 
@@ -131,7 +154,7 @@ fn transcribe_con_whistle() {
 #[ignore = "necesita los modelos"]
 fn transcribe_con_cohere() {
     let ruta = carpeta("CALCO_MUESTRAS").join("voz.wav");
-    assert!(Ia::abrir().texto(Peticion::Transcribir { ruta, con: Transcriptor::Cohere }, &[]).len() > 10);
+    assert!(Ia::abrir().texto(Peticion::Transcribir { ruta, con: Transcriptor::Cohere, idioma: None }, &[]).len() > 10);
 }
 
 #[test]

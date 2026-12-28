@@ -181,8 +181,16 @@ fn trabajo(que: &str, e: &Elemento, a: &Ajustes, salida: &Path) -> Result<Trabaj
         }
         "transcribir" => {
             let ruta = e.rutas.first().context("el audio ya no está")?.clone();
-            let clave = format!("transcribir {:?} {}", a.transcriptor, cambio(&ruta));
-            (clave, "Transcripción", "Transcribiendo", Peticion::Transcribir { ruta, con: a.transcriptor })
+            let clave = {
+                let idioma = a.idioma.as_deref().unwrap_or("auto");
+                format!("transcribir {:?} {idioma} {}", a.transcriptor, cambio(&ruta))
+            };
+            (
+                clave,
+                "Transcripción",
+                "Transcribiendo",
+                Peticion::Transcribir { ruta, con: a.transcriptor, idioma: a.idioma.clone() },
+            )
         }
         _ => anyhow::bail!("Calco no sabe hacer eso"),
     };
@@ -254,7 +262,7 @@ fn megas(bytes: u64) -> String {
 /// Cuánto falta descargar y de qué, sin contar lo que ya tenga otro programa del equipo.
 fn por_bajar(p: &Peticion, modelos: &Path, usuario: Option<&Path>) -> (Vec<Paquete>, u64, Vec<&'static str>) {
     let (mut faltan, mut bytes, mut nombres) = (Vec::new(), 0, Vec::new());
-    for &p in p.paquetes() {
+    for p in p.paquetes() {
         let archivos = p.faltan(modelos);
         if archivos.is_empty() {
             continue;
@@ -264,7 +272,9 @@ fn por_bajar(p: &Peticion, modelos: &Path, usuario: Option<&Path>) -> (Vec<Paque
         let n: u64 = archivos.iter().filter(suyo).map(|a| a.descarga()).sum();
         if n > 0 {
             bytes += n;
-            nombres.push(p.nombre());
+            if !nombres.contains(&p.nombre()) {
+                nombres.push(p.nombre());
+            }
         }
     }
     (faltan, bytes, nombres)
@@ -682,6 +692,11 @@ mod tests {
         let e = Elemento { rutas: vec![audio.clone()], ..suelto(String::new()) };
         let uno = trabajo("transcribir", &e, &a, d.path()).unwrap().clave;
         assert_eq!(trabajo("transcribir", &e, &a, d.path()).unwrap().clave, uno);
+        a.idioma = Some("en".into());
+        let t = trabajo("transcribir", &e, &a, d.path()).unwrap();
+        assert_ne!(t.clave, uno, "otro idioma, otro resultado");
+        assert!(matches!(t.peticion, Peticion::Transcribir { idioma: Some(i), .. } if i == "en"));
+        a.idioma = Some("es".into());
         a.transcriptor = Transcriptor::Cohere;
         assert_ne!(trabajo("transcribir", &e, &a, d.path()).unwrap().clave, uno, "otro modelo, otro resultado");
 
@@ -733,6 +748,15 @@ mod tests {
         assert_eq!(convertido(vec![r.clone()], "txt").texto, "Mañana");
         let pdf = convertido(vec![r.clone()], "pdf");
         assert_eq!((pdf.rutas, pdf.texto), (vec![r], String::new()));
+    }
+
+    #[test]
+    fn un_modelo_en_varios_paquetes_se_nombra_una_vez() {
+        let d = TempDir::new().unwrap();
+        let p = Peticion::Transcribir { ruta: "a".into(), con: Transcriptor::Tiny, idioma: Some("es".into()) };
+        let (faltan, bytes, nombres) = por_bajar(&p, d.path(), None);
+        assert_eq!((faltan.len(), nombres), (2, vec!["TinyASR"]));
+        assert_eq!(megas(bytes), "35 MB");
     }
 
     #[test]

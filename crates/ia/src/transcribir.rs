@@ -1,7 +1,7 @@
 //! Voz a texto con Whistle o con Cohere Transcribe 2.0 Nano.
 
 use std::{
-    ffi::{CStr, c_char, c_int, c_ulonglong},
+    ffi::{CStr, CString, c_char, c_int, c_ulonglong},
     path::Path,
     ptr,
 };
@@ -51,16 +51,17 @@ impl Whistle {
         if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }
     }
 
-    /// El texto y el idioma de un tramo de hasta 30 segundos.
-    fn tramo(&self, x: &[f32]) -> Result<(String, String)> {
+    /// El texto y el idioma de un tramo de hasta 30 segundos. Sin idioma, lo adivina.
+    fn tramo(&self, x: &[f32], idioma: Option<&CStr>) -> Result<(String, String)> {
         // Con menos de medio segundo no hay nada que entender.
         if x.len() < HZ / 2 {
             return Ok(Default::default());
         }
         let mut sale = vec![0u8; 1 << 16];
+        let habla = idioma.map_or(ptr::null(), CStr::as_ptr);
         let n = unsafe {
             let (p, cabe) = (sale.as_mut_ptr().cast(), sale.len() as c_int);
-            (self.transcribir)(x.as_ptr(), x.len() as c_int, ptr::null(), ptr::null(), 0, p, cabe)
+            (self.transcribir)(x.as_ptr(), x.len() as c_int, habla, ptr::null(), 0, p, cabe)
         };
         ensure!(n >= 0, "Whistle falló: {}", self.motivo());
         let json = CStr::from_bytes_until_nul(&sale).context("Whistle respondió algo que no se entiende")?;
@@ -69,14 +70,15 @@ impl Whistle {
         Ok((de("text"), de("language")))
     }
 
-    pub fn transcribir(&self, x: &[f32], avance: &mut dyn FnMut(f32)) -> Result<String> {
-        juntar(&tramos(x, 30), avance, |t| Ok(self.tramo(t)?.0))
+    pub fn transcribir(&self, x: &[f32], idioma: Option<&str>, avance: &mut dyn FnMut(f32)) -> Result<String> {
+        let idioma = idioma.map(CString::new).transpose()?;
+        juntar(&tramos(x, 30), avance, |t| Ok(self.tramo(t, idioma.as_deref())?.0))
     }
 
     /// El idioma en el que se habla.
     pub fn idioma(&self, x: &[f32]) -> Result<String> {
         for t in tramos(x, 30).into_iter().take(4) {
-            let (_, idioma) = self.tramo(t)?;
+            let (_, idioma) = self.tramo(t, None)?;
             if !idioma.is_empty() {
                 return Ok(idioma);
             }
