@@ -9,10 +9,11 @@ use std::{
 
 use anyhow::Result;
 use calco_nucleo::{
-    Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
+    Ajustes, Atajo, Color, Diseno, Elemento, Limpieza, MARCA, Medio, Reposo, Salida, Tamano, Tema, Tipo, contraste,
+    en_la_web,
     ia::{Paquete, Transcriptor, Voz},
-    idiomas::paquete_de,
-    plano,
+    idiomas::{VERSOR, paquete_de},
+    leer_color, plano,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
@@ -27,7 +28,10 @@ use windows_sys::{
     w,
 };
 
-use crate::ui::{self, Principal};
+use crate::{
+    sistema,
+    ui::{self, Principal},
+};
 
 /// Un elemento listo para enseñar.
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +205,14 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("transcriptor", "cohere") => a.poner_transcriptor(Transcriptor::Cohere),
         ("idioma", "auto") if a.transcriptor.automatico() => a.idioma = None,
         ("idioma", c) if a.transcriptor.idiomas().iter().any(|i| i.codigo == c) => a.idioma = Some(c.into()),
+        ("traducir_a", c) if VERSOR.iter().any(|i| i.codigo == c) => a.traducir_a = Some(c.into()),
+        ("color", "calco") => a.color = Color::Calco,
+        ("color", "windows") => a.color = Color::Windows,
+        ("color", c) => match leer_color(c) {
+            Some(MARCA) => a.color = Color::Calco,
+            Some(c) => a.color = Color::Otro(c),
+            None => return false,
+        },
         ("voz", "windows") => a.voz = Voz::Windows,
         ("voz", "supertonic") => a.voz = Voz::Supertonic,
         ("reposo", "0") => a.reposo = Reposo::AlTerminar,
@@ -274,6 +286,14 @@ pub fn idiomas(a: &Ajustes, modelos: &Path, todos: bool) -> Vec<ui::Opcion> {
     v
 }
 
+/// Los idiomas entre los que se traduce. Para el origen, también detectarlo; para el destino,
+/// todos menos el de `origen`.
+pub fn idiomas_al_traducir(origen: Option<&str>) -> slint::ModelRc<ui::Opcion> {
+    let auto = origen.is_none().then(|| ("auto".into(), "Detectar idioma".into()));
+    let hay = VERSOR.iter().filter(|i| Some(i.codigo) != origen);
+    opciones(auto.into_iter().chain(hay.map(|i| (i.codigo.into(), i.nombre.into()))))
+}
+
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
 pub fn preparar_slint() -> Result<()> {
     slint::BackendSelector::new()
@@ -309,6 +329,15 @@ impl Vista {
             let (n, letra) = (v.row_count(), plano(&letra));
             let empieza = |i: &usize| v.row_data(*i).is_some_and(|o| plano(&o.nombre).starts_with(&letra));
             (1..=n).map(|k| (desde as usize + k) % n).find(empieza).map_or(desde, |i| i as i32)
+        });
+        opciones.on_codigo(|c| codigo(c).into());
+        opciones.on_es_color(|t| leer_color(&t).is_some());
+        let debil = ui.as_weak();
+        opciones.on_probar_color(move |c| {
+            let (Some(ui), Some(c)) = (debil.upgrade(), leer_color(&codigo(c))) else { return };
+            let t = ui.global::<ui::Tema>();
+            let (en_oscuro, en_claro) = Color::Otro(c).acentos(None);
+            t.set_acento(pintura(if t.get_oscuro() { en_oscuro } else { en_claro }));
         });
         Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default(), convertibles: RefCell::default() }
     }
@@ -403,6 +432,16 @@ impl Vista {
         o.set_idioma(idioma.into());
         o.set_idioma_nombre(nombre.into());
         o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
+        let windows = sistema::acento_de_windows();
+        o.set_color(match a.color {
+            Color::Calco => "calco".into(),
+            Color::Windows => "windows".into(),
+            Color::Otro(c) => codigo(pintura(c)).into(),
+        });
+        o.set_color_elegido(pintura(a.color.elegido(windows)));
+        let suyo = Color::Windows.elegido(windows);
+        o.set_color_windows(pintura(suyo));
+        o.set_sobre_windows(pintura(if contraste(suyo, 0xffffff) >= 2.5 { 0xffffff } else { 0x1a1b1e }));
         o.set_version(env!("CARGO_PKG_VERSION").into());
         o.set_arranque(if a.arranque.unwrap_or(true) { "si" } else { "no" }.into());
         let (salida, donde) = match &a.salida {
@@ -416,7 +455,7 @@ impl Vista {
         let (ancho, alto) = lados(a.tamano);
         ui.set_ancho(ancho);
         ui.set_alto(alto);
-        ui.global::<ui::Tema>().set_oscuro(oscuro(a.tema));
+        tenir(&ui.global::<ui::Tema>(), a);
         self.colocar();
     }
 
@@ -430,6 +469,23 @@ impl Vista {
         poner(DWMWA_USE_IMMERSIVE_DARK_MODE, oscuro(a.tema).into());
         poner(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW);
     }
+}
+
+/// El tema y el color. Cada ventana tiene los suyos: hay que ponérselos al abrirla y al cambiarlos.
+pub(crate) fn tenir(t: &ui::Tema, a: &Ajustes) {
+    let oscuro = oscuro(a.tema);
+    let (en_oscuro, en_claro) = a.color.acentos(sistema::acento_de_windows());
+    t.set_oscuro(oscuro);
+    t.set_acento(pintura(if oscuro { en_oscuro } else { en_claro }));
+}
+
+/// Como se escribe: «#RRGGBB».
+fn codigo(c: slint::Color) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue())
+}
+
+fn pintura(c: u32) -> slint::Color {
+    slint::Color::from_argb_encoded(0xff00_0000 | c)
 }
 
 /// El marco de las ventanas de Calco: sin los botones de Windows y con las esquinas redondas.
@@ -570,6 +626,16 @@ mod tests {
     }
 
     #[test]
+    fn los_idiomas_al_traducir() {
+        let ver = |origen| idiomas_al_traducir(origen).iter().map(|o| o.valor.into()).collect::<Vec<String>>();
+        assert_eq!(ver(None).join(" "), "auto es en de fr el it nl pl pt ro");
+        assert_eq!(ver(Some("es")).join(" "), "en de fr el it nl pl pt ro");
+        let mut a = Ajustes::default();
+        assert!(cambiar(&mut a, "traducir_a", "fr") && !cambiar(&mut a, "traducir_a", "auto"));
+        assert_eq!(a.traducir_a.as_deref(), Some("fr"));
+    }
+
+    #[test]
     fn hace_en_palabras() {
         for (ms, t) in [
             (-5, "Ahora"),
@@ -647,6 +713,17 @@ mod tests {
         assert_eq!(a.salida, Salida::Carpeta("C:\\Año ñ".into()));
         assert!(!cambiar(&mut a, "arranque", "si"), "ya arrancaba con Windows");
         assert!(cambiar(&mut a, "arranque", "no") && a.arranque == Some(false));
+        for (v, c) in [
+            ("windows", Color::Windows),
+            ("#D9a21b", Color::Otro(0xd9a21b)),
+            ("#e4572e", Color::Calco),
+            ("000000", Color::Otro(0)),
+            ("calco", Color::Calco),
+        ] {
+            assert!(cambiar(&mut a, "color", v) || c == Color::Calco, "{v}");
+            assert_eq!(a.color, c);
+        }
+        assert!(!cambiar(&mut a, "color", "#fff") && !cambiar(&mut a, "color", "morado"));
         let antes = a.clone();
         assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
         assert_eq!(a, antes);

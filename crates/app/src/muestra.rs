@@ -1,13 +1,17 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|color|paleta|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|traducir|origen|destinos|retraducir|archivo|descarga|formatos|fallo] [archivo.png]`
+//! El color de Calco es `windows` o su código: `calco --muestra ajustes 2f9e5f`.
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::Result;
-use calco_nucleo::{Ajustes, Elemento, Guardados, Limpieza, Tipo};
-use slint::ComponentHandle;
+use calco_nucleo::{Ajustes, Elemento, Guardados, Limpieza, Tipo, leer_color};
+use slint::{
+    ComponentHandle,
+    platform::{PointerEventButton, WindowEvent},
+};
 
 use crate::{
     estante,
@@ -106,6 +110,7 @@ fn ayuda(ui: &Principal, hay: &impl Fn(&str) -> bool) {
     let a = ui.global::<crate::ui::Ayuda>();
     let texto = "La reunión se ha trasladado al jueves a las diez de la mañana. Por favor, traigan el presupuesto impreso, el contrato firmado y la lista de invitados.\n\nGracias. ¡Nos vemos mañana!";
     for (que, estado, titulo, detalle, texto) in [
+        ("traducir", 2, "Traducción", "", texto),
         ("trabajando", 1, "Transcribiendo", "La primera vez tarda un poco más.", ""),
         ("resultado", 2, "Traducción", "", texto),
         (
@@ -139,6 +144,34 @@ fn ayuda(ui: &Principal, hay: &impl Fn(&str) -> bool) {
             a.set_estado(estado);
         }
     }
+    // Un clic en su selector abre cada menú, como en la ventana de verdad.
+    let menu = [("origen", 0.25), ("destinos", 0.75)].into_iter().find(|(que, _)| hay(que));
+    if menu.is_none() && !hay("retraducir") && !hay("traducir") {
+        return;
+    }
+    a.set_titulo("Traducción".into());
+    a.set_texto(texto.into());
+    a.set_original("The meeting has been moved to Thursday at ten in the morning. Please bring the printed budget, the signed contract and the list of guests. Thank you. See you tomorrow!".into());
+    a.set_de("auto".into());
+    a.set_a("es".into());
+    // El nombre más largo, para ver que cabe.
+    a.set_de_nombre(if hay("retraducir") { "Neerlandés (auto)" } else { "Inglés (auto)" }.into());
+    a.set_a_nombre(if hay("retraducir") { "Portugués" } else { "Español" }.into());
+    a.set_traduccion(true);
+    a.set_rehaciendo(hay("retraducir"));
+    a.set_avance(0.4);
+    a.on_idiomas(|cual| ventana::idiomas_al_traducir((cual == "a").then_some("en")));
+    a.set_estado(2);
+    if let Some((_, donde)) = menu {
+        let debil = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(200), move || {
+            let Some(ui) = debil.upgrade() else { return };
+            let (position, button) =
+                (slint::LogicalPosition::new(ui.get_ancho() * donde, 77.0), PointerEventButton::Left);
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        });
+    }
 }
 
 pub fn correr(args: &[String]) -> Result<()> {
@@ -155,6 +188,9 @@ pub fn correr(args: &[String]) -> Result<()> {
     }
     if hay("dias") {
         ajustes.limpieza = Limpieza::CadaDias(4);
+    }
+    for c in args.iter().filter(|a| *a == "windows" || leer_color(a).is_some()) {
+        ventana::cambiar(&mut ajustes, "color", c);
     }
     let vista = Vista::nueva(&ui);
     vista.poner_ajustes(&ajustes);
@@ -173,13 +209,18 @@ pub fn correr(args: &[String]) -> Result<()> {
         ("idiomas", "idioma"),
         ("todos", "idioma"),
         ("memoria", "reposo"),
+        ("paleta", "color"),
     ];
     let menu = menus.into_iter().find(|(que, _)| hay(que));
     ui.global::<crate::ui::Opciones>().on_idiomas(|todos| {
         let v = ventana::idiomas(&Ajustes::default(), std::path::Path::new("C:/no/existe"), todos);
         slint::ModelRc::new(slint::VecModel::from(v))
     });
-    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || menu.is_some() || hay("dias") { 2 } else { 0 });
+    ui.set_pestana(if hay("ajustes") || hay("color") || hay("sinfilee") || menu.is_some() || hay("dias") {
+        2
+    } else {
+        0
+    });
     guardados(&ui, &hay)?;
     ayuda(&ui, &hay);
     ui.global::<crate::ui::Opciones>().set_filee(!hay("sinfilee"));

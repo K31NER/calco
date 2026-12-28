@@ -59,6 +59,15 @@ impl Ia {
             r => panic!("{r:?}"),
         }
     }
+
+    /// Lo traducido, de qué idioma y a cuál.
+    fn traducir(&mut self, t: &str, de: Option<&str>, a: Option<&str>) -> (String, String, String) {
+        let p = Peticion::Traducir { texto: t.into(), de: de.map(Into::into), a: a.map(Into::into) };
+        match self.pedir(p, &[]) {
+            Respuesta::Traducido { texto, de, a } => (texto, de, a),
+            r => panic!("{r:?}"),
+        }
+    }
 }
 
 #[test]
@@ -110,7 +119,7 @@ fn quita_el_fondo() {
 #[ignore = "necesita los modelos"]
 fn traduce() {
     let mut ia = Ia::abrir();
-    let mut a = |t: &str| ia.texto(Peticion::Traducir { texto: t.into() }, &[]).to_lowercase();
+    let mut a = |t: &str| ia.traducir(t, None, None).0.to_lowercase();
     assert!(a("The meeting has been moved to Thursday at ten in the morning.").contains("jueves"));
     assert!(a("La reunión con el equipo es el jueves a las diez.").contains("thursday"));
     assert!(a("See you tomorrow!").contains("mañana"));
@@ -118,6 +127,42 @@ fn traduce() {
     let varios = a("Shopping list:\n- Two bottles of milk\n- Bread\n\nThank you. See you tomorrow!");
     assert_eq!(varios.lines().count(), 5);
     assert!(varios.lines().nth(1).unwrap().starts_with("- ") && varios.contains("mañana"), "{varios}");
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn traduce_entre_los_diez_idiomas() {
+    let mut ia = Ia::abrir();
+    let mut pide = |t: &str, de: Option<&str>, a: Option<&str>| ia.traducir(t, de, a);
+    let es = "La reunión con el equipo es el jueves a las diez.";
+    for (a, dice) in [
+        ("en", "thursday"),
+        ("de", "donnerstag"),
+        ("fr", "jeudi"),
+        ("el", "πέμπτη"),
+        ("it", "giovedì"),
+        ("nl", "donderdag"),
+        ("pl", "czwartek"),
+        ("pt", "quinta"),
+        ("ro", "joi"),
+    ] {
+        let (t, de, hacia) = pide(es, None, Some(a));
+        assert_eq!((de.as_str(), hacia.as_str()), ("es", a));
+        assert!(t.to_lowercase().contains(dice), "{a}: {t}");
+    }
+    let fr = "La réunion avec l'équipe a été déplacée à jeudi matin, merci de votre patience.";
+    let (t, de, a) = pide(fr, None, Some("de"));
+    assert!((de.as_str(), a.as_str()) == ("fr", "de") && t.to_lowercase().contains("donnerstag"), "{t}");
+    // Ya está en el idioma pedido, y sin pedir ninguno: al español.
+    assert_eq!(pide(fr, None, Some("fr")).2, "es");
+    assert_eq!(pide(fr, None, None).2, "es");
+    // Una frase corta puede tomarse por otro idioma; decir de cuál es lo arregla.
+    let corta = "La réunion est jeudi.";
+    assert_ne!(pide(corta, None, None).1, "fr");
+    let (t, de, _) = pide(corta, Some("fr"), None);
+    assert!(de == "fr" && t.to_lowercase().contains("jueves"), "{t}");
+    let p = Peticion::Traducir { texto: "x".into(), de: Some("xx".into()), a: None };
+    assert!(matches!(ia.pedir(p, &[]), Respuesta::Fallo(_)));
 }
 
 #[test]

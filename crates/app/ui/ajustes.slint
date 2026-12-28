@@ -1,5 +1,5 @@
 import { Tema } from "tema.slint";
-import { Barra, Boton, Icono, Opcion, Pulsable, Segmentos, Selector } from "piezas.slint";
+import { Barra, Boton, Icono, Opcion, Pulsable, Punto, Segmentos, Selector } from "piezas.slint";
 
 export global Opciones {
     in property <string> version;
@@ -20,6 +20,27 @@ export global Opciones {
     pure callback posicion([Opcion], string) -> int;
     // La siguiente que empieza por esa letra; si no hay, la misma.
     pure callback saltar([Opcion], int, string) -> int;
+    // El color de Calco: «calco», «windows» o su código.
+    in property <string> color: "calco";
+    // Tal como se eligió, sin aclararlo ni oscurecerlo.
+    in property <color> color-elegido: #e4572e;
+    in property <color> color-windows: #0078d4;
+    // El que se lee encima del de Windows.
+    in property <color> sobre-windows: white;
+    // Se ve mientras se arrastra; al soltar se guarda con «cambiar».
+    callback probar-color(color);
+    pure callback codigo(color) -> string;
+    pure callback es-color(string) -> bool;
+    out property <[{codigo: string, nombre: string, color: color}]> colores: [
+        { codigo: "calco", nombre: "Calco", color: #e4572e },
+        { codigo: "#D9A21B", nombre: "Ámbar", color: #d9a21b },
+        { codigo: "#2F9E5F", nombre: "Verde", color: #2f9e5f },
+        { codigo: "#8A5CD6", nombre: "Violeta", color: #8a5cd6 },
+        { codigo: "#D64F8A", nombre: "Rosa", color: #d64f8a },
+    ];
+    // Ninguno de los listos ni el de Windows.
+    out property <bool> color-libre: color != "windows" && color != colores[0].codigo && color != colores[1].codigo
+        && color != colores[2].codigo && color != colores[3].codigo && color != colores[4].codigo;
     in property <string> voz: "windows";
     in property <string> reposo: "5";
     in property <string> arranque: "si";
@@ -120,7 +141,9 @@ export component PaginaAjustes inherits Rectangle {
             return;
         }
         root.ultimo = cual;
-        if (cual == "limpieza") {
+        if (cual == "color") {
+            // Este no es una lista: lo dibuja la ventana.
+        } else if (cual == "limpieza") {
             Menus.opciones = Opciones.limpiezas;
             Menus.valor = Opciones.limpieza;
         } else if (cual == "transcriptor") {
@@ -142,6 +165,8 @@ export component PaginaAjustes inherits Rectangle {
             idioma.focus();
         } else if (root.ultimo == "reposo") {
             reposo.focus();
+        } else if (root.ultimo == "color") {
+            libre.focus();
         } else {
             limpieza.focus();
         }
@@ -181,6 +206,39 @@ export component PaginaAjustes inherits Rectangle {
                         ];
                         valor: Opciones.tema;
                         elegir(v) => { Opciones.cambiar("tema", v); }
+                    }
+                }
+                Renglon {
+                    nombre: "Color";
+                    HorizontalLayout {
+                        // Lo que sobresale la marca del elegido.
+                        padding-right: 4px;
+                        spacing: 8px;
+                        for c in Opciones.colores: Punto {
+                            nombre: "Color " + c.nombre;
+                            fondo: c.color;
+                            elegido: Opciones.color == c.codigo;
+                            pulsado => { Opciones.cambiar("color", c.codigo); }
+                        }
+                        Punto {
+                            nombre: "El color de Windows";
+                            fondo: Opciones.color-windows;
+                            elegido: Opciones.color == "windows";
+                            pulsado => { Opciones.cambiar("color", "windows"); }
+                            for i in 4: Rectangle {
+                                x: 5px + mod(i, 2) * 5.5px;
+                                y: 5px + floor(i / 2) * 5.5px;
+                                width: 4.5px;
+                                height: 4.5px;
+                                background: Opciones.sobre-windows;
+                            }
+                        }
+                        libre := Punto {
+                            nombre: "Elegir otro color";
+                            fondo: @conic-gradient(#ff5555 0deg, #ffdd55 60deg, #55ee77 120deg, #55ddff 180deg, #7766ff 240deg, #ff55cc 300deg, #ff5555 360deg);
+                            elegido: Opciones.color-libre;
+                            pulsado => { root.abrir("color"); }
+                        }
                     }
                 }
                 Renglon {
@@ -382,7 +440,9 @@ export component Menu inherits Rectangle {
     // Todos los renglones de un menú miden lo mismo.
     property <length> renglon: root.opciones[0].nota == "" ? 35px : 47px;
     in property <length> tope;
-    height: min(root.tope, min(6, root.opciones.length) * root.renglon + 10px);
+    // Cuántos renglones se ven como mucho.
+    in property <int> a-la-vista: 6;
+    height: min(root.tope, min(root.a-la-vista, root.opciones.length) * root.renglon + 10px);
     border-radius: 13px;
     border-width: 1px;
     border-color: Tema.borde;

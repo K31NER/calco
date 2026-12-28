@@ -1,6 +1,6 @@
 import { Tema } from "tema.slint";
-import { Barra, Boton, BotonIcono, Icono, Opcion, Segmentos } from "piezas.slint";
-import { Opciones } from "ajustes.slint";
+import { Barra, Boton, BotonIcono, Icono, Opcion, Segmentos, Selector } from "piezas.slint";
+import { Menus, Opciones } from "ajustes.slint";
 import { Cabecera, CampoLargo } from "guardados.slint";
 
 // Lo que se está haciendo con algo copiado: sacar texto, traducir, convertir…
@@ -18,6 +18,21 @@ export global Ayuda {
     in-out property <bool> hay-mas;
     // Lo que se convierte es una imagen: se le puede quitar el fondo.
     in-out property <bool> con-fondo;
+    // El resultado es una traducción: lo que se copió, de qué idioma y a cuál.
+    in-out property <bool> traduccion;
+    in-out property <string> original;
+    // El código, o «auto» si se detecta.
+    in-out property <string> de;
+    in-out property <string> de-nombre;
+    // El de verdad, detectado o elegido.
+    in-out property <string> origen;
+    in-out property <string> a;
+    in-out property <string> a-nombre;
+    // Se está traduciendo otra vez: lo que se ve es lo de antes.
+    in-out property <bool> rehaciendo;
+    // El menú de los idiomas: su borde y dónde empieza, en coordenadas de la ventana.
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
     // Descargar, pegar o reintentar, según el estado.
     callback aceptar();
     callback cancelar();
@@ -26,6 +41,9 @@ export global Ayuda {
     callback abrir-carpeta();
     callback convertir(string);
     callback mas();
+    // Los que se pueden elegir: «de» o «a».
+    callback idiomas(string) -> [Opcion];
+    callback elegir-idioma(string, string);
 }
 
 component Progreso inherits Rectangle {
@@ -169,11 +187,65 @@ component Formatos inherits VerticalLayout {
     }
 }
 
+// De qué idioma a cuál. Elegir uno traduce al momento.
+component Idiomas inherits HorizontalLayout {
+    spacing: 8px;
+    function abrir(cual: string, x: length) {
+        if (Menus.abierto == cual) {
+            Menus.cerrar();
+            return;
+        }
+        Ayuda.menu-x = x;
+        Ayuda.menu-y = de.absolute-position.y + de.height + 5px;
+        Menus.opciones = Ayuda.idiomas(cual);
+        Menus.valor = cual == "de" ? Ayuda.de : Ayuda.a;
+        Menus.abierto = cual;
+    }
+    de := Selector {
+        horizontal-stretch: 1;
+        height: 34px;
+        nombre: "Traducir de: " + self.texto;
+        texto: Ayuda.de-nombre;
+        abierto: Menus.abierto == "de";
+        pulsado => { root.abrir("de", self.absolute-position.x); }
+    }
+    VerticalLayout {
+        alignment: center;
+        Icono {
+            lado: 15px;
+            source: @image-url("iconos/chevron-right.svg");
+            colorize: Tema.texto3;
+        }
+    }
+    a := Selector {
+        horizontal-stretch: 1;
+        height: 34px;
+        nombre: "Traducir a: " + self.texto;
+        texto: Ayuda.a-nombre;
+        abierto: Menus.abierto == "a";
+        pulsado => { root.abrir("a", self.absolute-position.x + self.width); }
+    }
+}
+
 component Resultado inherits VerticalLayout {
     spacing: 9px;
     Cabecera {
-        texto: Ayuda.titulo;
+        texto: !Ayuda.rehaciendo ? Ayuda.titulo
+            : Ayuda.avance >= 0 ? "Traduciendo, " + round(Ayuda.avance * 100) + " %" : "Traduciendo";
         volver => { Ayuda.cancelar(); }
+    }
+    if Ayuda.traduccion: Idiomas { }
+    if Ayuda.traduccion: HorizontalLayout {
+        padding-left: 3px;
+        padding-right: 3px;
+        Text {
+            height: min(self.preferred-height, 34px);
+            text: Ayuda.original;
+            color: Tema.texto3;
+            font-size: 12.5px;
+            wrap: word-wrap;
+            overflow: elide;
+        }
     }
     if Ayuda.archivo: Rectangle {
         vertical-stretch: 1;
@@ -213,6 +285,7 @@ component Resultado inherits VerticalLayout {
         pista: Ayuda.titulo;
         solo-leer: true;
         texto: Ayuda.texto;
+        opacity: Ayuda.rehaciendo ? 0.45 : 1;
     }
     if !Ayuda.archivo && Ayuda.detalle != "": Text {
         text: Ayuda.detalle;
@@ -225,11 +298,13 @@ component Resultado inherits VerticalLayout {
         Boton {
             texto: "Pegar";
             principal: true;
+            activo: !Ayuda.rehaciendo;
             height: 32px;
             pulsado => { Ayuda.aceptar(); }
         }
         Boton {
             texto: "Copiar";
+            activo: !Ayuda.rehaciendo;
             height: 32px;
             pulsado => { Ayuda.copiar(); }
         }
@@ -241,6 +316,7 @@ component Resultado inherits VerticalLayout {
         }
         if !Ayuda.archivo: Boton {
             texto: "Guardar";
+            activo: !Ayuda.rehaciendo;
             icono: @image-url("iconos/folder.svg");
             height: 32px;
             pulsado => { Ayuda.guardar(); }

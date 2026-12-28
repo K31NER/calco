@@ -3,6 +3,7 @@
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result};
+use calco_nucleo::Ajustes;
 use image::{DynamicImage, imageops::FilterType};
 use slint::{ComponentHandle, PhysicalSize, Rgba8Pixel, SharedPixelBuffer};
 use windows_sys::Win32::Foundation::HWND;
@@ -40,13 +41,13 @@ impl Drop for Visor {
 
 impl Visor {
     /// Abre la imagen centrada en el monitor donde está `cerca`.
-    pub(super) fn abrir(ruta: &Path, oscuro: bool, cerca: HWND) -> Result<Rc<Visor>> {
+    pub(super) fn abrir(ruta: &Path, a: &Ajustes, cerca: HWND) -> Result<Rc<Visor>> {
         let original = std::fs::read(ruta)
             .map_err(Into::into)
             .and_then(|b| calco_nucleo::abrir_imagen(&b))
             .context("No se pudo abrir la imagen")?;
         let ui = ui::Visor::new()?;
-        ui.set_oscuro(oscuro);
+        ventana::tenir(&ui.global::<ui::Tema>(), a);
         let v = Rc::new(Visor { ui, original, agarre: Cell::default(), antes: Cell::default() });
         let m = sistema::monitor_de(cerca);
         let tope = ((m.libre.ancho() as f32 * PARTE) as u32, (m.libre.alto() as f32 * PARTE) as u32);

@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
+use calco_nucleo::idiomas;
 use half::f16;
 use ort::{
     session::{Session, SessionInputValue},
@@ -33,10 +34,20 @@ impl Versor {
         })
     }
 
-    /// Al español o, si ya lo está, al inglés. Conserva los renglones y las viñetas.
-    pub fn traducir(&mut self, t: &str, avance: &mut dyn FnMut(f32)) -> Result<String> {
-        let de = texto::idioma(t);
-        let a = if de == "es" { "en" } else { "es" };
+    /// Sin decirle de qué idioma, lo detecta. Conserva los renglones y las viñetas. Devuelve
+    /// también de cuál a cuál tradujo.
+    pub fn traducir(
+        &mut self,
+        t: &str,
+        de: Option<&str>,
+        a: Option<&str>,
+        avance: &mut dyn FnMut(f32),
+    ) -> Result<(String, &'static str, &'static str)> {
+        let de = match de {
+            Some(d) => idiomas::VERSOR.iter().find(|i| i.codigo == d).context("Ese idioma no se sabe traducir")?.codigo,
+            None => texto::idioma(t),
+        };
+        let a = idiomas::destino(de, a);
         let total = t.len().max(1) as f32;
         let (mut salida, mut hecho) = (String::new(), 0);
         for (i, renglon) in t.lines().enumerate() {
@@ -64,7 +75,7 @@ impl Versor {
             }
         }
         ensure!(!salida.trim().is_empty(), "No hay nada que traducir");
-        Ok(salida)
+        Ok((salida, de, a))
     }
 
     fn frase(&mut self, t: &str, de: &str, a: &str) -> Result<String> {
@@ -144,6 +155,13 @@ fn devolver_final(hecho: &str, original: &str, fin: &str, a: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calco_ofrece_los_idiomas_del_modelo() {
+        let mut v: Vec<_> = idiomas::VERSOR.iter().map(|i| i.codigo).collect();
+        v.sort_unstable();
+        assert_eq!(v, IDIOMAS);
+    }
 
     #[test]
     fn el_final_de_la_frase_se_conserva() {

@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use calco_nucleo::{
     Ajustes, Elemento, MAX_TEXTO, Medio, Nuevo, Reposo, Salida, Tipo, en_la_web,
     ia::{Paquete, Peticion, Respuesta},
+    idiomas::{VERSOR, destino},
 };
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, Win32WindowHandle, WindowHandle,
@@ -25,7 +26,7 @@ use crate::{
     conversor::{self, Conversion, Entrada},
     ia::Ia,
     portapapeles, sistema,
-    ui::{Acciones, Ayuda, Opciones},
+    ui::{Acciones, Ayuda, Menus, Opciones},
     ventana::{self, opciones},
 };
 
@@ -72,6 +73,28 @@ struct Trabajo {
     adjunto: Vec<u8>,
 }
 
+/// Una traducción, de qué idioma y a cuál.
+#[derive(Debug, PartialEq)]
+struct Traduccion {
+    texto: String,
+    de: String,
+    a: String,
+}
+
+impl Traduccion {
+    /// Como se guarda junto al elemento: los idiomas en el primer renglón.
+    fn guardada(&self) -> String {
+        format!("{} {}\n{}", self.de, self.a, self.texto)
+    }
+
+    fn leer(t: &str) -> Option<Traduccion> {
+        let (idiomas, texto) = t.split_once('\n')?;
+        let (de, a) = idiomas.split_once(' ')?;
+        let vale = |c| VERSOR.iter().any(|i| i.codigo == c);
+        (vale(de) && vale(a)).then(|| Traduccion { texto: texto.into(), de: de.into(), a: a.into() })
+    }
+}
+
 #[derive(Default)]
 enum Estado {
     #[default]
@@ -100,6 +123,8 @@ pub(super) struct Ayudas {
     turno: Cell<u64>,
     reposo: Cell<Reposo>,
     estado: RefCell<Estado>,
+    /// La traducción que se ve, o la que se está haciendo.
+    traduccion: RefCell<Option<Trabajo>>,
 }
 
 impl Ayudas {
@@ -113,6 +138,7 @@ impl Ayudas {
             turno: Cell::default(),
             reposo: Cell::new(reposo),
             estado: RefCell::default(),
+            traduccion: RefCell::default(),
         })
     }
 
@@ -135,6 +161,11 @@ impl Ayudas {
         self.estado.take();
     }
 
+    /// Responde a lo último que se pidió.
+    fn vale(&self, n: u64) -> bool {
+        n == self.turno.get()
+    }
+
     fn nuevo_turno(&self) -> u64 {
         self.turno.set(self.turno.get() + 1);
         self.turno.get()
@@ -154,6 +185,18 @@ pub(super) fn programa(modelos: &Path) -> Result<impl Fn() -> std::process::Comm
 
 fn espera(r: Reposo) -> Duration {
     Duration::from_secs(60 * u64::from(r.minutos()))
+}
+
+/// Sin `de`, se detecta. `a` es el idioma que se prefiere.
+fn traducir(elemento: i64, texto: String, de: Option<&str>, a: Option<&str>) -> Trabajo {
+    Trabajo {
+        elemento,
+        clave: format!("traducir {} {}", de.unwrap_or("auto"), a.unwrap_or("auto")),
+        titulo: "Traducción",
+        haciendo: "Traduciendo",
+        peticion: Peticion::Traducir { texto, de: de.map(Into::into), a: a.map(Into::into) },
+        adjunto: Vec::new(),
+    }
 }
 
 /// Prepara el trabajo que corresponde a un botón.
@@ -178,7 +221,7 @@ fn trabajo(que: &str, e: &Elemento, a: &Ajustes, salida: &Path) -> Result<Trabaj
             let p = Peticion::QuitarFondo { carpeta: salida.into(), nombre };
             (String::new(), "Sin fondo", "Quitando el fondo", p)
         }
-        "traducir" => ("traducir".into(), "Traducción", "Traduciendo", Peticion::Traducir { texto: texto() }),
+        "traducir" => return Ok(traducir(e.id, texto(), None, a.traducir_a.as_deref())),
         "escuchar" => {
             let p = Peticion::Escuchar { texto: texto(), con: a.voz };
             (String::new(), "Escuchar", "Leyendo en voz alta", p)
@@ -305,6 +348,8 @@ impl App {
         h.on_abrir_carpeta(con!(|app| app.abrir_carpeta()));
         h.on_convertir(con!(|app, a| app.convertir(&a)));
         h.on_mas(con!(|app| app.mas_formatos()));
+        h.on_idiomas(con!(|app, cual| app.idiomas_al_traducir(&cual)));
+        h.on_elegir_idioma(con!(|app, cual, c| app.elegir_idioma(&cual, &c)));
         let app = self.clone();
         self.ui.global::<Opciones>().on_elegir_carpeta(move || app.elegir_carpeta());
         self.buscar_filee();
@@ -385,16 +430,81 @@ impl App {
                 _ => PathBuf::new(),
             };
             let t = trabajo(que, &e, &self.ajustes.borrow(), &salida)?;
-            let ya = self.historial.borrow().resultado(id, &t.clave)?;
-            match ya {
-                Some(ya) => self.ensenar(t.titulo, suelto(ya), ""),
-                None => self.empezar(t),
-            }
-            Ok(())
+            self.ensenar_o_empezar(t)
         })();
         if let Err(e) = hecho {
             self.contar(format!("{e:#}"));
         }
+    }
+
+    fn idiomas_al_traducir(&self, cual: &str) -> slint::ModelRc<crate::ui::Opcion> {
+        ventana::idiomas_al_traducir((cual == "a").then(|| self.hoja().get_origen()).as_deref())
+    }
+
+    /// Traduce otra vez, sin salir de la hoja. El destino se recuerda; el origen, no.
+    fn elegir_idioma(&self, cual: &str, codigo: &str) {
+        let (h, t) = (self.hoja(), self.ayudas.traduccion.borrow().clone());
+        let Some(Trabajo { elemento, peticion: Peticion::Traducir { texto, de, .. }, .. }) = t else { return };
+        let puesto = if cual == "a" { h.get_a() } else { h.get_de() };
+        if cual == "a" {
+            self.cambiar("traducir_a", codigo);
+        }
+        if puesto == codigo {
+            return;
+        }
+        let de = if cual == "a" { de } else { Some(codigo.to_owned()).filter(|c| c != "auto") };
+        let a = self.ajustes.borrow().traducir_a.clone();
+        // Lo que estuviera a medias ya no interesa.
+        self.ayudas.cancelar();
+        if let Err(e) = self.ensenar_o_empezar(traducir(elemento, texto, de.as_deref(), a.as_deref())) {
+            self.poner_hoja_de_fallo(&format!("{e:#}"), Estado::Nada);
+        }
+    }
+
+    /// Lo que dicen los dos selectores. `origen` y `a` son `None` mientras no se sepan.
+    fn poner_idiomas(&self, t: &Trabajo, origen: Option<&str>, a: Option<&str>) {
+        let Peticion::Traducir { texto, de, .. } = &t.peticion else { return };
+        let nombre = |c: &str| VERSOR.iter().find(|i| i.codigo == c).map_or("", |i| i.nombre);
+        let h = self.hoja();
+        h.set_original(
+            texto.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect::<String>().into(),
+        );
+        h.set_de(de.as_deref().unwrap_or("auto").into());
+        h.set_de_nombre(match (de, origen) {
+            (Some(d), _) => nombre(d).into(),
+            (None, Some(o)) => format!("{} (auto)", nombre(o)).into(),
+            (None, None) => "Detectar idioma".into(),
+        });
+        if let Some(o) = origen {
+            h.set_origen(o.into());
+        }
+        if let Some(a) = a {
+            h.set_a(a.into());
+            h.set_a_nombre(nombre(a).into());
+        }
+    }
+
+    fn ensenar_traduccion(&self, t: &Trabajo, x: Traduccion) {
+        self.ensenar(t.titulo, suelto(x.texto), "");
+        self.poner_idiomas(t, Some(&x.de), Some(&x.a));
+        self.hoja().set_traduccion(true);
+    }
+
+    /// Si ya se hizo antes, se enseña lo guardado.
+    fn ensenar_o_empezar(&self, t: Trabajo) -> Result<()> {
+        let ya = self.historial.borrow().resultado(t.elemento, &t.clave)?;
+        match (&t.peticion, ya) {
+            (Peticion::Traducir { .. }, ya) => {
+                self.ayudas.traduccion.replace(Some(t.clone()));
+                match ya.as_deref().and_then(Traduccion::leer) {
+                    Some(ya) => self.ensenar_traduccion(&t, ya),
+                    None => self.empezar(t),
+                }
+            }
+            (_, Some(ya)) => self.ensenar(t.titulo, suelto(ya), ""),
+            _ => self.empezar(t),
+        }
+        Ok(())
     }
 
     /// Lo hace o, si falta algún modelo, pide permiso para descargarlo.
@@ -430,13 +540,23 @@ impl App {
         } else {
             "La primera vez tarda un poco más."
         };
-        self.poner_hoja(TRABAJANDO, t.haciendo, detalle);
+        let h = self.hoja();
+        if let (RESULTADO, true, Peticion::Traducir { de, a, .. }) = (h.get_estado(), h.get_traduccion(), &t.peticion) {
+            // Lo anterior sigue a la vista, atenuado, con los idiomas nuevos ya puestos.
+            h.set_avance(-1.0);
+            h.set_rehaciendo(true);
+            let detectado = (h.get_de() == "auto").then(|| h.get_origen());
+            let origen = de.as_deref().or(detectado.as_deref());
+            self.poner_idiomas(&t, origen, origen.map(|o| destino(o, a.as_deref())).or(a.as_deref()));
+        } else {
+            self.poner_hoja(TRABAJANDO, t.haciendo, detalle);
+        }
         self.ayudas.ia.pedir(self.ayudas.nuevo_turno(), t.peticion.clone(), t.adjunto.clone());
         self.ayudas.estado.replace(Estado::Pensando(t));
     }
 
     fn respondio(&self, n: u64, r: Respuesta) {
-        if n != self.ayudas.turno.get() {
+        if !self.ayudas.vale(n) {
             return;
         }
         if let Respuesta::Avance(x) = r {
@@ -457,6 +577,14 @@ impl App {
                 }
                 let guardado = self.historial.borrow_mut().guardar_resultado(t.elemento, &t.clave, &x);
                 self.ensenar(t.titulo, suelto(x), "");
+                if let Err(e) = guardado {
+                    self.contar(format!("{e:#}"));
+                }
+            }
+            (Estado::Pensando(t), Respuesta::Traducido { texto, de, a }) => {
+                let x = Traduccion { texto, de, a };
+                let guardado = self.historial.borrow_mut().guardar_resultado(t.elemento, &t.clave, &x.guardada());
+                self.ensenar_traduccion(&t, x);
                 if let Err(e) = guardado {
                     self.contar(format!("{e:#}"));
                 }
@@ -600,10 +728,14 @@ impl App {
         h.set_titulo(titulo.into());
         h.set_detalle(detalle.into());
         h.set_avance(-1.0);
+        h.set_traduccion(false);
+        h.set_rehaciendo(false);
         h.set_estado(estado);
     }
 
     fn poner_hoja_de_fallo(&self, por: &str, estado: Estado) {
+        // Podía estar abierto el de los idiomas.
+        self.ui.global::<Menus>().invoke_cerrar();
         self.poner_hoja(FALLO, "No se pudo", por);
         self.ayudas.estado.replace(estado);
     }
@@ -627,14 +759,17 @@ impl App {
 
     fn quitar_ayuda(&self) {
         self.ayudas.cancelar();
+        self.ayudas.traduccion.take();
         let h = self.hoja();
         h.set_estado(NADA);
+        h.set_rehaciendo(false);
         h.set_texto("".into());
+        h.set_original("".into());
     }
 
     /// Al cerrar la ventana: lo que está en marcha sigue, y se verá al volver a abrirla.
     pub(super) fn dejar_ayuda(&self) {
-        if self.hoja().get_estado() != TRABAJANDO {
+        if self.hoja().get_estado() != TRABAJANDO && !self.hoja().get_rehaciendo() {
             self.quitar_ayuda();
         }
     }
@@ -688,7 +823,10 @@ mod tests {
         fs::write(&audio, "x").unwrap();
         let mut a = Ajustes { voz: Voz::Supertonic, ..Default::default() };
         let t = trabajo("traducir", &suelto("hola".into()), &a, d.path()).unwrap();
-        assert_eq!((t.peticion, t.clave.as_str()), (Peticion::Traducir { texto: "hola".into() }, "traducir"));
+        assert_eq!(t.peticion, Peticion::Traducir { texto: "hola".into(), de: None, a: None });
+        a.traducir_a = Some("fr".into());
+        let t = trabajo("traducir", &suelto("hola".into()), &a, d.path()).unwrap();
+        assert_eq!(t.peticion, Peticion::Traducir { texto: "hola".into(), de: None, a: Some("fr".into()) });
         let t = trabajo("escuchar", &suelto("hola".into()), &a, d.path()).unwrap();
         assert_eq!(t.peticion, Peticion::Escuchar { texto: "hola".into(), con: Voz::Supertonic });
         assert_eq!(t.clave, "", "leer no deja nada que guardar");
@@ -722,6 +860,39 @@ mod tests {
 
         let t = trabajo("traer", &suelto("https://a.com/a.mp3".into()), &a, d.path()).unwrap();
         assert_eq!(t.peticion, Peticion::Traer { url: "https://a.com/a.mp3".into(), carpeta: d.path().into() });
+    }
+
+    #[test]
+    fn cada_par_de_idiomas_se_guarda_aparte() {
+        let clave = |de, a| traducir(7, "hola".into(), de, a).clave;
+        assert_eq!(clave(None, Some("fr")), "traducir auto fr");
+        assert_eq!(clave(Some("en"), Some("fr")), "traducir en fr");
+        // La clave de antes no llevaba idiomas: lo que guardó no debe salir como si fuera de otro.
+        assert!([clave(None, None), clave(Some("es"), None)].iter().all(|c| c != "traducir"));
+
+        let t = Traduccion { texto: "un\ndeux".into(), de: "en".into(), a: "fr".into() };
+        assert_eq!(t.guardada(), "en fr\nun\ndeux");
+        assert_eq!(Traduccion::leer(&t.guardada()), Some(t));
+        for mala in ["", "hola", "hola que tal\nhola", "en xx\nhola", "en fr"] {
+            assert_eq!(Traduccion::leer(mala), None, "{mala}");
+        }
+    }
+
+    /// Cambiar de idioma dos veces seguidas: solo cuenta la respuesta de la última.
+    #[test]
+    fn lo_que_llega_tarde_no_se_ensena() {
+        let d = TempDir::new().unwrap();
+        let a = Ayudas::nuevas(d.path().into(), d.path().into(), Reposo::Cinco).unwrap();
+        let pedir = |hacia| {
+            a.cancelar();
+            let n = a.nuevo_turno();
+            a.estado.replace(Estado::Pensando(traducir(1, "hola".into(), None, Some(hacia))));
+            n
+        };
+        let (primero, segundo) = (pedir("fr"), pedir("de"));
+        assert!(!a.vale(primero) && a.vale(segundo));
+        a.cancelar();
+        assert!(!a.vale(segundo), "ni la última, si se cerró la hoja");
     }
 
     #[test]
@@ -766,7 +937,7 @@ mod tests {
     #[test]
     fn solo_se_descarga_lo_que_falta() {
         let (m, casa) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-        let p = Peticion::Traducir { texto: "x".into() };
+        let p = Peticion::Traducir { texto: "x".into(), de: None, a: None };
         let (faltan, todo, nombres) = por_bajar(&p, m.path(), Some(casa.path()));
         assert_eq!(faltan, [Paquete::Motor, Paquete::Versor]);
         assert_eq!(nombres, ["ONNX Runtime", "VersorMT-EU10"]);

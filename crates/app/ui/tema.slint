@@ -13,8 +13,9 @@ export global Tema {
     out property <color> borde: oscuro ? #ffffff1a : #0000001a;
     out property <color> campo: oscuro ? #0000003d : #ffffffcc;
     out property <color> menu: oscuro ? #303136 : #ffffff;
-    // La marca, #E4572E, aclarada u oscurecida para que se lea sobre cada fondo.
-    out property <color> acento: oscuro ? #ea7c5c : #b64625;
+    // El color elegido, aclarado u oscurecido para que se lea sobre cada fondo. Lo pone la
+    // ventana al abrirse; si no, es la marca, #E4572E.
+    in property <color> acento: oscuro ? #ea7c5c : #b64625;
 
     out property <string> mono: "Cascadia Mono";
 }

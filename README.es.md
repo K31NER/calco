@@ -34,9 +34,12 @@ transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo 
   completa. Los audios suenan en la misma lista, y se puede saltar a cualquier punto.
 - **De la web**: «Copiar imagen» funciona tal cual. Si copias la dirección de una imagen o de un audio, un botón (*Traer
   imagen* o *Traer audio*) lo guarda en la carpeta Calco de Descargas. Calco no abre esa dirección hasta que lo pulsas.
-- **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
+- **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre 10 idiomas y lee en voz alta.
   Corre en un proceso aparte que arranca al usarla y se cierra al terminar o a los 2, 5 o 15
   minutos, según elijas, con lo que devuelve toda la memoria.
+- **Traducir como quieras**: Calco detecta el idioma y recuerda a cuál traduces. Si se equivoca, o quieres otro, cámbialo
+  arriba del resultado y se traduce al momento. Español, inglés, alemán, francés, griego, italiano, neerlandés, polaco,
+  portugués y rumano.
 - **Quitar el fondo** de una imagen, sin internet una vez descargado su modelo. Los logos y textos sobre fondo liso se
   recortan por color; las fotos, con un modelo pequeño que va bien si hay un motivo claro y falla en escenas confusas.
 - **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
@@ -44,7 +47,8 @@ transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo 
   la carpeta que elijas. Si esa carpeta desaparece, se vuelve a guardar en Calco.
 - **Limpieza automática**: al apagar el equipo, cada día o cada varios días, hasta una semana. Lo fijado no se borra.
 - **Arranca con Windows**, solo para tu usuario y sin permisos de administrador. Se puede quitar en Ajustes.
-- **Dos diseños**, Lista y Foco, en tema claro u oscuro y tres tamaños.
+- **Dos diseños**, Lista y Foco, en tema claro u oscuro, tres tamaños y el color que elijas: cinco listos, el de Windows o
+  uno propio. Calco lo aclara u oscurece para que se lea.
 - **Win + V** o Ctrl + Alt + V, sin tocar la configuración de Windows: al cerrar Calco, Win + V vuelve a ser el de Windows.
 - **Privado**: no registra lo que las aplicaciones marcan como confidencial, como hacen los gestores de contraseñas.
   Lo demás se guarda sin cifrar en `%APPDATA%\Calco`.

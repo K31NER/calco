@@ -204,7 +204,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     }
 
     fn traducir(t: &str) -> Peticion {
-        Peticion::Traducir { texto: t.into() }
+        Peticion::Traducir { texto: t.into(), de: None, a: None }
     }
 
     fn texto(de: &Receiver<(u64, Respuesta)>, n: u64) -> String {

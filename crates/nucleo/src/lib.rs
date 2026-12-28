@@ -2,6 +2,7 @@
 
 mod ajustes;
 mod archivo;
+mod color;
 mod guardados;
 mod historial;
 pub mod ia;
@@ -11,6 +12,7 @@ mod medio;
 mod tipo;
 
 pub use ajustes::{Ajustes, Atajo, Diseno, Limpieza, Reposo, Salida, Tamano, Tema};
+pub use color::{Color, MARCA, contraste, leer_color, legible};
 pub use guardados::{Carpeta, Guardados, Texto};
 pub use historial::{Apertura, Elemento, Historial, Miniatura, miniatura, plano};
 pub use limpieza::{limpiar, limpiar_ahora};

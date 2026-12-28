@@ -35,9 +35,12 @@ image, transcribe audio, translate, read aloud or convert the file, **all on you
 - **From the web**: your browser's "Copy image" just works. If you copy the address of an image or an audio file, a button
   (*Traer imagen* or *Traer audio*) saves it to the Calco folder in Downloads. Calco does not open that address until you
   click it.
-- **AI on your PC**: extracts the text from an image, transcribes audio, translates between Spanish and English, and reads
+- **AI on your PC**: extracts the text from an image, transcribes audio, translates between 10 languages, and reads
   aloud. It runs in a separate process that starts when you use it and closes as soon as it finishes or after 2, 5 or 15
   minutes, as you choose, giving all of its memory back.
+- **Translate your way**: Calco detects the language and remembers which one you translate into. If it gets it wrong, or
+  you want another, change it above the result and it translates again right away. Spanish, English, German, French,
+  Greek, Italian, Dutch, Polish, Portuguese and Romanian.
 - **Background removal**, offline once its model is downloaded. Logos and text on a plain background are cut out by color;
   photos use a small model that does well with a clear subject and fails on cluttered scenes.
 - **Converter**: images, audio, HTML and documents to other formats with [Filee](https://github.com/KnifeLemon/Filee),
@@ -45,7 +48,8 @@ image, transcribe audio, translate, read aloud or convert the file, **all on you
   Desktop or in a folder of your choice. If that folder disappears, files go back to Calco.
 - **Automatic cleanup**: when you shut down, every day or every few days, up to a week. Pinned items are never deleted.
 - **Starts with Windows**, for your user only and without administrator rights. You can turn it off in Settings (*Ajustes*).
-- **Two layouts**, List (*Lista*) and Focus (*Foco*), in light or dark theme and three sizes.
+- **Two layouts**, List (*Lista*) and Focus (*Foco*), in light or dark theme, three sizes and the color you choose: five
+  presets, the Windows accent or your own. Calco lightens or darkens it so it stays readable.
 - **Win + V** or Ctrl + Alt + V, without touching your Windows settings: when you close Calco, Win + V goes back to
   Windows.
 - **Private**: it does not record what apps mark as confidential, as password managers do. Everything else is stored

@@ -57,6 +57,10 @@ pub enum Peticion {
     },
     Traducir {
         texto: String,
+        /// `None` es que lo detecte.
+        de: Option<String>,
+        /// El que se prefiere: si el texto ya está en él, o no hay, lo decide [`idiomas::destino`].
+        a: Option<String>,
     },
     /// Termina cuando deja de sonar.
     Escuchar {
@@ -113,6 +117,12 @@ pub enum Respuesta {
     Avance(f32),
     /// El resultado. Es lo último.
     Texto(String),
+    /// Una traducción, de qué idioma y a cuál. Es lo último.
+    Traducido {
+        texto: String,
+        de: String,
+        a: String,
+    },
     /// Terminó y no hay nada que enseñar.
     Hecho,
     Fallo(String),
@@ -268,7 +278,7 @@ mod tests {
     #[test]
     fn los_mensajes_van_y_vuelven() {
         let mut cable = Vec::new();
-        let t = Peticion::Traducir { texto: "dos\nlíneas".into() };
+        let t = Peticion::Traducir { texto: "dos\nlíneas".into(), de: None, a: Some("fr".into()) };
         enviar(&mut cable, &Peticion::SacarTexto, b"\n{png}\n").unwrap();
         enviar(&mut cable, &t, &[]).unwrap();
         let mut de = BufReader::with_capacity(3, &cable[..]);

@@ -1,5 +1,5 @@
 import { Tema } from "tema.slint";
-import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
+import { Boton, Fila, Icono, Paleta, Pestanas } from "piezas.slint";
 import { Acciones, Listado, Sonido } from "listado.slint";
 import { Visor } from "visor.slint";
 import { Menu, Menus, Opciones, PaginaAjustes } from "ajustes.slint";
@@ -92,6 +92,16 @@ export component Principal inherits Window {
         }
     }
 
+    // Al cerrar un menú, el teclado vuelve a su sitio.
+    function cerrar-menu() {
+        Menus.cerrar();
+        if (Ayuda.estado != 0) {
+            teclas.focus();
+        } else {
+            pagina.enfocar-selector();
+        }
+    }
+
     property <bool> acerca: Opciones.acerca;
     changed acerca => { teclas.focus(); }
 
@@ -153,11 +163,10 @@ export component Principal inherits Window {
             if (e.text == Key.Escape) {
                 if (Opciones.acerca) {
                     Opciones.acerca = false;
+                } else if (root.menu) {
+                    root.cerrar-menu();
                 } else if (Ayuda.estado != 0) {
                     Ayuda.cancelar();
-                } else if (root.menu) {
-                    Menus.cerrar();
-                    pagina.enfocar-selector();
                 } else if (Guardados.menu) {
                     Guardados.menu = false;
                     buscador.focus();
@@ -341,32 +350,61 @@ export component Principal inherits Window {
         if Ayuda.estado != 0 && !Opciones.acerca: PaginaAyuda { }
         if Opciones.acerca: PaginaAcerca { }
 
-        if root.menu: TouchArea {
+        if Menus.abierto == "color": TouchArea {
+            clicked => { root.cerrar-menu(); }
+            scroll-event(e) => { return accept; }
+            paleta := Paleta {
+                x: 11px;
+                y: parent.height - self.height - 11px;
+                width: parent.width - 22px;
+                // En la ventana pequeña no tapa el renglón del color.
+                alto-cuadro: clamp(parent.height - 342px, 88px, 150px);
+                titulo: "Color de Calco";
+                codigo: Opciones.codigo(self.actual);
+                init => {
+                    self.poner(Opciones.color-elegido);
+                    self.focus();
+                }
+                probado(c) => { Opciones.probar-color(c); }
+                elegido(c) => { Opciones.cambiar("color", Opciones.codigo(c)); }
+                escrito(t) => {
+                    if (Opciones.es-color(t)) {
+                        Opciones.cambiar("color", t);
+                        self.poner(Opciones.color-elegido);
+                    }
+                }
+                cerrar => { root.cerrar-menu(); }
+            }
+        }
+        if root.menu && Menus.abierto != "color": TouchArea {
             clicked => { Menus.cerrar(); }
             scroll-event(e) => {
                 Menus.cerrar();
                 return accept;
             }
             cuadro := Menu {
+                // El de los idiomas de la traducción: enseña los once.
+                property <bool> de-ayuda: Ayuda.estado != 0;
                 tope: root.height - 16px;
-                x: clamp(pagina.menu-x - self.width, 8px, root.width - self.width - 8px);
-                y: clamp(pagina.menu-y, 8px, root.height - self.height - 8px);
+                width: self.de-ayuda ? 186px : 256px;
+                a-la-vista: self.de-ayuda ? 11 : 6;
+                x: clamp(Menus.abierto == "de" ? Ayuda.menu-x : (self.de-ayuda ? Ayuda.menu-x : pagina.menu-x) - self.width, 8px, root.width - self.width - 8px);
+                y: clamp(self.de-ayuda ? Ayuda.menu-y : pagina.menu-y, 8px, root.height - self.height - 8px);
                 opciones: Menus.opciones;
                 valor: Menus.valor;
                 elegir(v) => {
                     if (v == "mas") {
                         Menus.opciones = Opciones.idiomas(true);
                         cuadro.empezar();
+                    } else if (self.de-ayuda) {
+                        Ayuda.elegir-idioma(Menus.abierto, v);
+                        root.cerrar-menu();
                     } else {
                         Opciones.cambiar(Menus.abierto, v);
-                        Menus.cerrar();
-                        pagina.enfocar-selector();
+                        root.cerrar-menu();
                     }
                 }
-                cerrar => {
-                    Menus.cerrar();
-                    pagina.enfocar-selector();
-                }
+                cerrar => { root.cerrar-menu(); }
             }
         }
 

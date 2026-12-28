@@ -1,4 +1,4 @@
-//! Los idiomas que entiende cada modelo de voz.
+//! Los idiomas que entiende cada modelo.
 
 use crate::ia::{Archivo, Paquete, TINY as PAQUETES};
 
@@ -98,6 +98,28 @@ pub const WHISTLE: &[Idioma] = &[
     Idioma { codigo: "pl", nombre: "Polaco" },
 ];
 
+/// Los de VersorMT: español e inglés, y los demás por orden alfabético.
+#[rustfmt::skip]
+pub const VERSOR: &[Idioma] = &[
+    Idioma { codigo: "es", nombre: "Español" },
+    Idioma { codigo: "en", nombre: "Inglés" },
+    Idioma { codigo: "de", nombre: "Alemán" },
+    Idioma { codigo: "fr", nombre: "Francés" },
+    Idioma { codigo: "el", nombre: "Griego" },
+    Idioma { codigo: "it", nombre: "Italiano" },
+    Idioma { codigo: "nl", nombre: "Neerlandés" },
+    Idioma { codigo: "pl", nombre: "Polaco" },
+    Idioma { codigo: "pt", nombre: "Portugués" },
+    Idioma { codigo: "ro", nombre: "Rumano" },
+];
+
+/// A qué idioma se traduce: al pedido. Si no hay, o el texto ya está en él, al español; y lo
+/// que ya está en español, al inglés.
+pub fn destino(de: &str, pedido: Option<&str>) -> &'static str {
+    let pedido = VERSOR.iter().find(|i| Some(i.codigo) == pedido && i.codigo != de);
+    pedido.map_or(if de == "es" { "en" } else { "es" }, |i| i.codigo)
+}
+
 /// El paquete de TinyASR que trae un idioma. Si está en varios, el suyo propio o el primero.
 pub fn paquete_de(codigo: &str) -> Option<Paquete> {
     let codigos = |a: &'static Archivo| a.nombre.trim_end_matches(".tzf").split('-');
@@ -131,6 +153,18 @@ mod tests {
         for c in ["xx", "", "tzf", "ES"] {
             assert_eq!(paquete_de(c), None, "{c}");
         }
+    }
+
+    #[test]
+    fn el_destino() {
+        assert_eq!((destino("en", None), destino("es", None)), ("es", "en"));
+        assert_eq!(destino("en", Some("fr")), "fr");
+        // Ya está en el idioma pedido.
+        assert_eq!((destino("fr", Some("fr")), destino("es", Some("es"))), ("es", "en"));
+        // Uno que el modelo no tiene, por ejemplo cambiado a mano en los ajustes.
+        assert_eq!((destino("en", Some("xx")), destino("es", Some(""))), ("es", "en"));
+        assert_eq!(VERSOR.iter().map(|i| i.codigo).collect::<HashSet<_>>().len(), 10);
+        assert!(VERSOR.iter().all(|v| TINY.contains(v)));
     }
 
     #[test]
