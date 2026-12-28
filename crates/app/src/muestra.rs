@@ -1,6 +1,6 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|archivo|descarga|formatos|fallo] [archivo.png]`
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
 use std::{path::PathBuf, time::Duration};
@@ -167,12 +167,30 @@ pub fn correr(args: &[String]) -> Result<()> {
     vista.vestir(&ajustes);
     ui.invoke_preparar();
     ui.set_elegido(2);
-    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || hay("menu") || hay("dias") { 2 } else { 0 });
+    let menus = [
+        ("menu", "limpieza"),
+        ("modelos", "transcriptor"),
+        ("idiomas", "idioma"),
+        ("todos", "idioma"),
+        ("memoria", "reposo"),
+    ];
+    let menu = menus.into_iter().find(|(que, _)| hay(que));
+    ui.global::<crate::ui::Opciones>().on_idiomas(|todos| {
+        let v = ventana::idiomas(&Ajustes::default(), std::path::Path::new("C:/no/existe"), todos);
+        slint::ModelRc::new(slint::VecModel::from(v))
+    });
+    ui.set_pestana(if hay("ajustes") || hay("sinfilee") || menu.is_some() || hay("dias") { 2 } else { 0 });
     guardados(&ui, &hay)?;
     ayuda(&ui, &hay);
     ui.global::<crate::ui::Opciones>().set_filee(!hay("sinfilee"));
     ui.global::<crate::ui::Opciones>().set_acerca(hay("acerca"));
-    ui.set_menu(hay("menu"));
+    if let Some((_, cual)) = menu {
+        ui.invoke_abrir_menu(cual.into());
+        if hay("todos") {
+            let o = ui.global::<crate::ui::Opciones>();
+            ui.global::<crate::ui::Menus>().set_opciones(o.invoke_idiomas(true));
+        }
+    }
     ui.set_preguntar(hay("pregunta"));
     if hay("aviso") {
         ui.invoke_avisar("Copiado. Esa ventana es de administrador: pégalo tú con Ctrl + V".into());

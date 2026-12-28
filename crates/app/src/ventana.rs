@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf, Prefix},
     rc::Rc,
 };
@@ -10,11 +10,12 @@ use std::{
 use anyhow::Result;
 use calco_nucleo::{
     Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
-    ia::{Transcriptor, Voz},
+    ia::{Paquete, Transcriptor, Voz},
+    idiomas::paquete_de,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
-    ComponentHandle,
+    ComponentHandle, Model,
     winit_030::{WinitWindowAccessor, winit::platform::windows::WindowAttributesExtWindows},
 };
 use windows_sys::{
@@ -227,6 +228,49 @@ pub fn opciones(v: impl Iterator<Item = (String, String)>) -> slint::ModelRc<ui:
     slint::ModelRc::new(slint::VecModel::from(v.map(una).collect::<Vec<_>>()))
 }
 
+/// Los idiomas que se ofrecen: los que hay a mano, o `todos`.
+pub fn idiomas(a: &Ajustes, modelos: &Path, todos: bool) -> Vec<ui::Opcion> {
+    let una = |valor: &str, nombre: &str, nota: String| ui::Opcion {
+        valor: valor.into(),
+        nombre: nombre.into(),
+        nota: nota.into(),
+    };
+    let lista = a.transcriptor.idiomas();
+    if a.transcriptor.automatico() {
+        let auto = una("auto", "Automático", String::new());
+        return std::iter::once(auto).chain(lista.iter().map(|i| una(i.codigo, i.nombre, String::new()))).collect();
+    }
+    const SIEMPRE: [&str; 4] = ["es", "en", "pt", "it"];
+    // Un paquete lleva varios idiomas: se mira una vez cada uno.
+    let mut vistos = HashMap::new();
+    let mut puesto = |p: Paquete| *vistos.entry(p).or_insert_with(|| p.faltan(modelos).is_empty());
+    let mut v = Vec::new();
+    for i in lista {
+        let Some(p) = paquete_de(i.codigo) else { continue };
+        let esta = puesto(p);
+        if !(todos || esta || SIEMPRE.contains(&i.codigo) || a.idioma.as_deref() == Some(i.codigo)) {
+            continue;
+        }
+        let nota = if esta {
+            "Descargado".into()
+        } else {
+            let megas = p.archivos().map(|a| a.descarga()).sum::<u64>().div_ceil(1_000_000);
+            let otros: Vec<_> = lista.iter().filter(|o| *o != i && paquete_de(o.codigo) == Some(p)).collect();
+            match otros[..] {
+                [o] => format!("{megas} MB, junto con {}", o.nombre.to_lowercase()),
+                _ => format!("{megas} MB"),
+            }
+        };
+        v.push(una(i.codigo, i.nombre, nota));
+    }
+    if !todos {
+        // Los cuatro de siempre, primero.
+        v.sort_by_key(|o| SIEMPRE.iter().position(|s| o.valor == *s).unwrap_or(SIEMPRE.len()));
+        v.push(una("mas", "Más idiomas…", format!("{} en total, por paquetes", lista.len())));
+    }
+    v
+}
+
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
 pub fn preparar_slint() -> Result<()> {
     slint::BackendSelector::new()
@@ -256,6 +300,8 @@ impl Vista {
         ui.on_es_letra(|t| {
             t.chars().next().is_some_and(|c| !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c))
         });
+        ui.global::<ui::Opciones>()
+            .on_posicion(|v, valor| v.iter().position(|o| o.valor == valor).map_or(-1, |i| i as i32));
         Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default(), convertibles: RefCell::default() }
     }
 
@@ -344,6 +390,10 @@ impl Vista {
             Transcriptor::Whistle => "whistle".into(),
             Transcriptor::Cohere => "cohere".into(),
         });
+        let idioma = a.idioma.as_deref().unwrap_or("auto");
+        let nombre = a.transcriptor.idiomas().iter().find(|i| i.codigo == idioma).map_or("Automático", |i| i.nombre);
+        o.set_idioma(idioma.into());
+        o.set_idioma_nombre(nombre.into());
         o.set_voz(if a.voz == Voz::Supertonic { "supertonic" } else { "windows" }.into());
         o.set_version(env!("CARGO_PKG_VERSION").into());
         o.set_arranque(if a.arranque.unwrap_or(true) { "si" } else { "no" }.into());
@@ -472,6 +522,36 @@ mod tests {
         assert!(cambiar(&mut a, "idioma", "fr"));
         assert!(cambiar(&mut a, "reposo", "0"));
         assert_eq!((a.idioma.as_deref(), a.reposo), (Some("fr"), Reposo::AlTerminar));
+    }
+
+    #[test]
+    fn los_idiomas_a_mano_y_todos() {
+        let d = tempfile::TempDir::new().unwrap();
+        let mut a = Ajustes::default();
+        let ver = |a: &Ajustes, todos| {
+            idiomas(a, d.path(), todos)
+                .into_iter()
+                .map(|o| (o.valor.into(), o.nota.into()))
+                .collect::<Vec<(String, String)>>()
+        };
+        let codigos = |v: &[(String, String)]| v.iter().map(|o| o.0.clone()).collect::<Vec<_>>().join(" ");
+        let v = ver(&a, false);
+        assert_eq!((codigos(&v).as_str(), v[0].1.as_str()), ("es en pt it mas", "33 MB"));
+        // El elegido se ve aunque no esté descargado; los descargados, también.
+        a.idioma = Some("ja".into());
+        let p = paquete_de("fr").unwrap();
+        std::fs::create_dir_all(p.carpeta(d.path())).unwrap();
+        for f in p.archivos() {
+            std::fs::File::create(p.carpeta(d.path()).join(f.nombre)).unwrap().set_len(f.bytes).unwrap();
+        }
+        let v = ver(&a, false);
+        assert_eq!(codigos(&v), "es en pt it de fr ja mas");
+        assert_eq!((v[4].1.as_str(), v[6].1.as_str()), ("Descargado", "39 MB"));
+        let todos = ver(&a, true);
+        assert_eq!(todos.len(), a.transcriptor.idiomas().len());
+        assert!(todos.contains(&("tr".into(), "32 MB, junto con azerí".into())));
+        a.poner_transcriptor(Transcriptor::Whistle);
+        assert_eq!(codigos(&ver(&a, false)), "auto de es fr en it nl pl");
     }
 
     #[test]

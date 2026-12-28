@@ -116,6 +116,10 @@ impl Ayudas {
         })
     }
 
+    pub(super) fn modelos(&self) -> &Path {
+        &self.modelos
+    }
+
     pub(super) fn reposar(&self, r: Reposo) {
         if self.reposo.replace(r) != r {
             self.ia.reposo(espera(r));

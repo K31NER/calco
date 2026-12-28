@@ -2,12 +2,12 @@ import { Tema } from "tema.slint";
 import { Boton, Fila, Icono, Pestanas } from "piezas.slint";
 import { Acciones, Listado, Sonido } from "listado.slint";
 import { Visor } from "visor.slint";
-import { Menu, Opciones, PaginaAjustes } from "ajustes.slint";
+import { Menu, Menus, Opciones, PaginaAjustes } from "ajustes.slint";
 import { PaginaAcerca } from "acerca.slint";
 import { Ayuda, PaginaAyuda } from "ayuda.slint";
 import { Casilla, Guardados, PaginaGuardados } from "guardados.slint";
 
-export { Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Sonido, Tema, Visor }
+export { Acciones, Ayuda, Casilla, Fila, Guardados, Menus, Opciones, Sonido, Tema, Visor }
 
 component Buscador inherits Rectangle {
     in property <bool> foco;
@@ -64,7 +64,7 @@ export component Principal inherits Window {
     in property <length> alto: 500px;
     in-out property <bool> preguntar;
     property <bool> foco: Opciones.diseno == "foco";
-    in-out property <bool> menu;
+    property <bool> menu: Menus.abierto != "";
     in-out property <string> aviso;
 
     // Si una tecla escribe algo (y no es Tab, F5…).
@@ -97,7 +97,7 @@ export component Principal inherits Window {
 
     public function preparar() {
         Opciones.acerca = false;
-        root.menu = false;
+        Menus.cerrar();
         root.aviso = "";
         Guardados.menu = false;
         listado.elegido = 0;
@@ -119,6 +119,9 @@ export component Principal inherits Window {
     }
     public function mostrar-elegido() {
         listado.elegir(listado.elegido);
+    }
+    public function abrir-menu(cual: string) {
+        pagina.abrir(cual);
     }
     public function al-principio() {
         guardados.al-principio();
@@ -153,7 +156,7 @@ export component Principal inherits Window {
                 } else if (Ayuda.estado != 0) {
                     Ayuda.cancelar();
                 } else if (root.menu) {
-                    root.menu = false;
+                    Menus.cerrar();
                     pagina.enfocar-selector();
                 } else if (Guardados.menu) {
                     Guardados.menu = false;
@@ -280,7 +283,7 @@ export component Principal inherits Window {
                     width: root.foco ? 105px : parent.width - 22px;
                     pestana <=> root.pestana;
                     cambiada => {
-                        root.menu = false;
+                        Menus.cerrar();
                         Guardados.menu = false;
                         root.cambio-seccion();
                         if (root.pestana != 2) {
@@ -331,7 +334,6 @@ export component Principal inherits Window {
                     visible: root.pestana == 2;
                     width: 100%;
                     height: 100%;
-                    menu <=> root.menu;
                 }
             }
         }
@@ -340,23 +342,29 @@ export component Principal inherits Window {
         if Opciones.acerca: PaginaAcerca { }
 
         if root.menu: TouchArea {
-            clicked => { root.menu = false; }
+            clicked => { Menus.cerrar(); }
             scroll-event(e) => {
-                root.menu = false;
+                Menus.cerrar();
                 return accept;
             }
-            Menu {
+            cuadro := Menu {
+                tope: root.height - 16px;
                 x: clamp(pagina.menu-x - self.width, 8px, root.width - self.width - 8px);
-                y: min(pagina.menu-y, root.height - self.height - 8px);
-                opciones: Opciones.limpiezas;
-                valor: Opciones.limpieza;
+                y: clamp(pagina.menu-y, 8px, root.height - self.height - 8px);
+                opciones: Menus.opciones;
+                valor: Menus.valor;
                 elegir(v) => {
-                    Opciones.cambiar("limpieza", v);
-                    root.menu = false;
-                    pagina.enfocar-selector();
+                    if (v == "mas") {
+                        Menus.opciones = Opciones.idiomas(true);
+                        cuadro.empezar();
+                    } else {
+                        Opciones.cambiar(Menus.abierto, v);
+                        Menus.cerrar();
+                        pagina.enfocar-selector();
+                    }
                 }
                 cerrar => {
-                    root.menu = false;
+                    Menus.cerrar();
                     pagina.enfocar-selector();
                 }
             }

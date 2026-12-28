@@ -209,6 +209,7 @@ impl App {
         acciones.on_borrar(con!(|app, id| app.intentar(|a| a.historial.borrow_mut().borrar(id.into()))));
         let opciones = ui.global::<Opciones>();
         opciones.on_cambiar(con!(|app, clave, valor| app.cambiar(&clave, &valor)));
+        opciones.on_idiomas(con!(|app, todos| app.idiomas(todos)));
         opciones.on_limpiar(con!(|app| app.limpiar_ahora()));
         opciones.on_abrir_windows(|| abrir_direccion(w!("ms-settings:clipboard")));
         opciones.on_descargar_filee(|| abrir_direccion(w!("https://github.com/KnifeLemon/Filee/releases/latest")));
@@ -423,6 +424,11 @@ impl App {
         {
             mover(h, sistema::sitio_al_crecer(h, nuevos.tamano));
         }
+    }
+
+    fn idiomas(&self, todos: bool) -> slint::ModelRc<crate::ui::Opcion> {
+        let v = ventana::idiomas(&self.ajustes.borrow(), self.ayudas.modelos(), todos);
+        slint::ModelRc::new(slint::VecModel::from(v))
     }
 
     /// Cambia el atajo. Si el nuevo falla, deja puesto el que había.

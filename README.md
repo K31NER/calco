@@ -102,7 +102,8 @@ ISCC.exe instalador\calco.iss
 | Task | Model | Size | License |
 |---|---|---|---|
 | Image to text | [OCRia-nano 1.5](https://huggingface.co/llamaindex/OCRia-nano) | 29 MB | [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE) |
-| Audio to text | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB | Apache 2.0 |
+| Audio to text | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | 34 MB per language pack | GPL 3.0 |
+| Audio to text (optional) | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB | Apache 2.0 |
 | Audio to text (optional) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | about 370 MB | Apache 2.0 |
 | Translation | [VersorMT-EU10](https://huggingface.co/software-mansion/versorMT-EU10) | about 140 MB | [Software Mansion AI](https://huggingface.co/software-mansion/versorMT-EU10/blob/main/LICENSE) |
 | Background removal | [U-2-Netp](https://huggingface.co/BritishWerewolf/U-2-Netp) | 5 MB | Apache 2.0 |
@@ -110,7 +111,7 @@ ISCC.exe instalador\calco.iss
 | Text to speech (optional) | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) | about 400 MB | [OpenRAIL](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
 
 Each one is downloaded the first time you use it, after telling you its size, or copied if another program already had it.
-All of them except Whistle and the Windows voices share ONNX Runtime, another 15 MB.
+All of them except TinyASR, Whistle and the Windows voices share ONNX Runtime, another 15 MB.
 ONNX Runtime needs the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), which many PCs already have. If those functions fail on a fresh
 Windows install, install it. The rest of Calco works without it.
 

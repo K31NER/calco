@@ -11,7 +11,13 @@ export global Opciones {
     in property <string> limpieza: "dia";
     in property <int> dias: 3;
     in property <string> atajo: "winv";
-    in property <string> transcriptor: "whistle";
+    in property <string> transcriptor: "tiny";
+    // El código, o «auto».
+    in property <string> idioma: "es";
+    in property <string> idioma-nombre: "Español";
+    // Los que se ofrecen: los que hay a mano, o todos. Se piden al abrir el menú.
+    pure callback idiomas(bool) -> [Opcion];
+    pure callback posicion([Opcion], string) -> int;
     in property <string> voz: "windows";
     in property <string> reposo: "5";
     in property <string> arranque: "si";
@@ -31,6 +37,28 @@ export global Opciones {
         { valor: "dia", nombre: "Cada día", nota: "Borra lo de más de 24 horas" },
         { valor: "dias", nombre: "Cada varios días", nota: "Tú eliges, hasta una semana" },
     ];
+    out property <[Opcion]> transcriptores: [
+        { valor: "tiny", nombre: "TinyASR", nota: "Rápido y preciso. 34 MB por paquete" },
+        { valor: "whistle", nombre: "Whistle", nota: "El más ligero. 18 MB, 7 idiomas" },
+        { valor: "cohere", nombre: "Cohere Nano", nota: "Preciso, pero lento. Unos 370 MB" },
+    ];
+    out property <[Opcion]> reposos: [
+        { valor: "0", nombre: "Al terminar" },
+        { valor: "2", nombre: "Tras 2 min" },
+        { valor: "5", nombre: "Tras 5 min" },
+        { valor: "15", nombre: "Tras 15 min" },
+    ];
+}
+
+// El menú propio que está abierto. Solo puede haber uno.
+export global Menus {
+    // De qué ajuste es; vacío si no hay ninguno.
+    in-out property <string> abierto;
+    in-out property <[Opcion]> opciones;
+    in-out property <string> valor;
+    public function cerrar() {
+        self.abierto = "";
+    }
 }
 
 component Grupo inherits Rectangle {
@@ -71,12 +99,50 @@ component Renglon inherits Rectangle {
 }
 
 export component PaginaAjustes inherits Rectangle {
-    in-out property <bool> menu;
     // Dónde abrir el menú, en coordenadas de la ventana.
-    out property <length> menu-x: boton-limpieza.absolute-position.x + boton-limpieza.width;
-    out property <length> menu-y: boton-limpieza.absolute-position.y + boton-limpieza.height + 5px;
+    property <length> suyo-x: Menus.abierto == "transcriptor" ? transcriptor.absolute-position.x + transcriptor.width
+        : Menus.abierto == "idioma" ? idioma.absolute-position.x + idioma.width
+        : Menus.abierto == "reposo" ? reposo.absolute-position.x + reposo.width
+        : limpieza.absolute-position.x + limpieza.width;
+    property <length> suyo-y: Menus.abierto == "transcriptor" ? transcriptor.absolute-position.y
+        : Menus.abierto == "idioma" ? idioma.absolute-position.y
+        : Menus.abierto == "reposo" ? reposo.absolute-position.y
+        : limpieza.absolute-position.y;
+    out property <length> menu-x: suyo-x;
+    out property <length> menu-y: suyo-y + limpieza.height + 5px;
+    // Al cerrar el menú, el teclado vuelve a su selector.
+    property <string> ultimo;
+    public function abrir(cual: string) {
+        if (Menus.abierto == cual) {
+            Menus.cerrar();
+            return;
+        }
+        root.ultimo = cual;
+        if (cual == "limpieza") {
+            Menus.opciones = Opciones.limpiezas;
+            Menus.valor = Opciones.limpieza;
+        } else if (cual == "transcriptor") {
+            Menus.opciones = Opciones.transcriptores;
+            Menus.valor = Opciones.transcriptor;
+        } else if (cual == "idioma") {
+            Menus.opciones = Opciones.idiomas(false);
+            Menus.valor = Opciones.idioma;
+        } else {
+            Menus.opciones = Opciones.reposos;
+            Menus.valor = Opciones.reposo;
+        }
+        Menus.abierto = cual;
+    }
     public function enfocar-selector() {
-        boton-limpieza.focus();
+        if (root.ultimo == "transcriptor") {
+            transcriptor.focus();
+        } else if (root.ultimo == "idioma") {
+            idioma.focus();
+        } else if (root.ultimo == "reposo") {
+            reposo.focus();
+        } else {
+            limpieza.focus();
+        }
     }
     clip: true;
     zona := Flickable {
@@ -86,7 +152,7 @@ export component PaginaAjustes inherits Rectangle {
         interactive: false;
         content-width: self.width;
         content-height: max(self.height, contenido.preferred-height);
-        flicked => { root.menu = false; }
+        flicked => { Menus.cerrar(); }
         contenido := VerticalLayout {
             alignment: start;
             width: 100%;
@@ -128,11 +194,11 @@ export component PaginaAjustes inherits Rectangle {
                 Renglon {
                     primero: true;
                     nombre: "Limpiar lo copiado";
-                    boton-limpieza := Selector {
+                    limpieza := Selector {
                         nombre: "Limpiar lo copiado: " + self.texto;
                         texto: Opciones.limpieza == "apagar" ? "Al apagar" : Opciones.limpieza == "dia" ? "Cada día" : "Cada varios días";
-                        abierto: root.menu;
-                        pulsado => { root.menu = !root.menu; }
+                        abierto: Menus.abierto == "limpieza";
+                        pulsado => { root.abrir("limpieza"); }
                     }
                 }
                 if Opciones.limpieza == "dias": Renglon {
@@ -176,13 +242,32 @@ export component PaginaAjustes inherits Rectangle {
                 Renglon {
                     primero: true;
                     nombre: "Transcribir con";
-                    Segmentos {
-                        opciones: [{ valor: "whistle", nombre: "Whistle" }, { valor: "cohere", nombre: "Cohere Nano" }];
-                        valor: Opciones.transcriptor;
-                        elegir(v) => { Opciones.cambiar("transcriptor", v); }
+                    transcriptor := Selector {
+                        nombre: "Transcribir con: " + self.texto;
+                        texto: Opciones.transcriptor == "tiny" ? "TinyASR" : Opciones.transcriptor == "whistle" ? "Whistle" : "Cohere Nano";
+                        abierto: Menus.abierto == "transcriptor";
+                        pulsado => { root.abrir("transcriptor"); }
                     }
                 }
                 Renglon {
+                    nombre: "Idioma";
+                    idioma := Selector {
+                        nombre: "Idioma: " + self.texto;
+                        texto: Opciones.idioma-nombre;
+                        abierto: Menus.abierto == "idioma";
+                        pulsado => { root.abrir("idioma"); }
+                    }
+                }
+                Renglon {
+                    nota: true;
+                    nombre: Opciones.idioma == "auto"
+                        ? "En automático puede equivocarse de idioma si hay música o ruido."
+                        : "Vale para todos los audios. Si uno está en otro idioma, cámbialo aquí antes de transcribirlo.";
+                }
+            }
+            Grupo {
+                Renglon {
+                    primero: true;
                     nombre: "Leer con";
                     Segmentos {
                         opciones: [{ valor: "windows", nombre: "Windows" }, { valor: "supertonic", nombre: "Supertonic" }];
@@ -191,20 +276,17 @@ export component PaginaAjustes inherits Rectangle {
                     }
                 }
                 Renglon {
-                    nombre: "Soltar la IA tras";
-                    Segmentos {
-                        opciones: [
-                            { valor: "2", nombre: "2 min" },
-                            { valor: "5", nombre: "5 min" },
-                            { valor: "15", nombre: "15 min" },
-                        ];
-                        valor: Opciones.reposo;
-                        elegir(v) => { Opciones.cambiar("reposo", v); }
+                    nombre: "Liberar la memoria";
+                    reposo := Selector {
+                        nombre: "Liberar la memoria: " + self.texto;
+                        texto: Opciones.reposo == "0" ? "Al terminar" : "Tras " + Opciones.reposo + " min";
+                        abierto: Menus.abierto == "reposo";
+                        pulsado => { root.abrir("reposo"); }
                     }
                 }
                 Renglon {
                     nota: true;
-                    nombre: "Todo se hace en tu equipo. Los modelos se descargan la primera vez que los usas.";
+                    nombre: "La IA se cierra sola ese tiempo después de usarla. Todo se hace en tu equipo; los modelos se descargan la primera vez que los usas.";
                 }
             }
             Grupo {
@@ -294,8 +376,11 @@ export component Menu inherits Rectangle {
     property <int> marcada;
     callback elegir(string);
     callback cerrar();
-    width: 236px;
-    height: caja.preferred-height;
+    width: 256px;
+    // Todos los renglones de un menú miden lo mismo.
+    property <length> renglon: root.opciones[0].nota == "" ? 35px : 47px;
+    in property <length> tope;
+    height: min(root.tope, min(6, root.opciones.length) * root.renglon + 10px);
     border-radius: 13px;
     border-width: 1px;
     border-color: Tema.borde;
@@ -304,16 +389,37 @@ export component Menu inherits Rectangle {
     drop-shadow-offset-y: 8px;
     drop-shadow-color: #00000057;
     forward-focus: teclas;
-    init => {
-        root.marcada = root.valor == root.opciones[1].valor ? 1 : root.opciones.length > 2 && root.valor == root.opciones[2].valor ? 2 : 0;
+    init => { root.empezar(); }
+    public function empezar() {
+        root.marcada = max(0, Opciones.posicion(root.opciones, root.valor));
+        root.mostrar();
         teclas.focus();
+    }
+    // Desplaza lo justo para que se vea lo marcado.
+    function mostrar() {
+        zona.content-y = clamp(
+            zona.content-y,
+            zona.height - (root.marcada + 1) * root.renglon,
+            -root.marcada * root.renglon);
+    }
+    function marcar(i: int) {
+        root.marcada = i;
+        root.mostrar();
+    }
+    // La rueda es para el menú, aunque ya esté en el tope.
+    TouchArea {
+        scroll-event(e) => { return accept; }
     }
     teclas := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.DownArrow) {
-                root.marcada = mod(root.marcada + 1, root.opciones.length);
+                root.marcar(mod(root.marcada + 1, root.opciones.length));
             } else if (e.text == Key.UpArrow) {
-                root.marcada = mod(root.marcada + root.opciones.length - 1, root.opciones.length);
+                root.marcar(mod(root.marcada + root.opciones.length - 1, root.opciones.length));
+            } else if (e.text == Key.PageDown) {
+                root.marcar(min(root.marcada + 5, root.opciones.length - 1));
+            } else if (e.text == Key.PageUp) {
+                root.marcar(max(root.marcada - 5, 0));
             } else if (e.text == Key.Return || e.text == " ") {
                 root.elegir(root.opciones[root.marcada].valor);
             } else {
@@ -322,10 +428,17 @@ export component Menu inherits Rectangle {
             return accept;
         }
     }
-    caja := VerticalLayout {
-        padding: 5px;
+    zona := Flickable {
+        x: 5px;
+        y: 5px;
+        width: parent.width - 10px;
+        height: parent.height - 10px;
+        interactive: false;
+        content-width: self.width;
+        content-height: root.opciones.length * root.renglon;
+        VerticalLayout {
         for o[i] in root.opciones: Rectangle {
-            height: o.nota == "" ? 35px : 47px;
+            height: root.renglon;
             border-radius: 9px;
             background: i == root.marcada ? Tema.capa2 : transparent;
             accessible-role: list-item;
@@ -369,5 +482,13 @@ export component Menu inherits Rectangle {
                 }
             }
         }
+        }
+    }
+    if zona.content-height > zona.height + 1px: Barra {
+        x: parent.width - 6px;
+        y: 8px;
+        height: parent.height - 16px;
+        desplazado: -zona.content-y;
+        total: root.opciones.length * root.renglon;
     }
 }
