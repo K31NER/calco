@@ -18,6 +18,8 @@ export global Opciones {
     // Los que se ofrecen: los que hay a mano, o todos. Se piden al abrir el menú.
     pure callback idiomas(bool) -> [Opcion];
     pure callback posicion([Opcion], string) -> int;
+    // La siguiente que empieza por esa letra; si no hay, la misma.
+    pure callback saltar([Opcion], int, string) -> int;
     in property <string> voz: "windows";
     in property <string> reposo: "5";
     in property <string> arranque: "si";
@@ -286,7 +288,7 @@ export component PaginaAjustes inherits Rectangle {
                 }
                 Renglon {
                     nota: true;
-                    nombre: "La IA se cierra sola ese tiempo después de usarla. Todo se hace en tu equipo; los modelos se descargan la primera vez que los usas.";
+                    nombre: (Opciones.reposo == "0" ? "La IA se cierra sola en cuanto termina." : "La IA se cierra sola ese tiempo después de usarla.") + " Todo se hace en tu equipo; los modelos se descargan la primera vez que los usas.";
                 }
             }
             Grupo {
@@ -422,8 +424,14 @@ export component Menu inherits Rectangle {
                 root.marcar(max(root.marcada - 5, 0));
             } else if (e.text == Key.Return || e.text == " ") {
                 root.elegir(root.opciones[root.marcada].valor);
-            } else {
+            } else if (e.text == Key.Home) {
+                root.marcar(0);
+            } else if (e.text == Key.End) {
+                root.marcar(root.opciones.length - 1);
+            } else if (e.text == Key.Escape || e.text == Key.Tab || e.text == Key.Backtab) {
                 root.cerrar();
+            } else {
+                root.marcar(Opciones.saltar(root.opciones, root.marcada, e.text));
             }
             return accept;
         }

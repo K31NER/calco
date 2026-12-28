@@ -12,6 +12,7 @@ use calco_nucleo::{
     Ajustes, Atajo, Diseno, Elemento, Limpieza, Medio, Reposo, Salida, Tamano, Tema, Tipo, en_la_web,
     ia::{Paquete, Transcriptor, Voz},
     idiomas::paquete_de,
+    plano,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
@@ -244,6 +245,8 @@ pub fn idiomas(a: &Ajustes, modelos: &Path, todos: bool) -> Vec<ui::Opcion> {
     // Un paquete lleva varios idiomas: se mira una vez cada uno.
     let mut vistos = HashMap::new();
     let mut puesto = |p: Paquete| *vistos.entry(p).or_insert_with(|| p.faltan(modelos).is_empty());
+    // Lo que comparten todos se baja con el primero.
+    let comun: u64 = Paquete::TinyComun.faltan(modelos).iter().map(|a| a.descarga()).sum();
     let mut v = Vec::new();
     for i in lista {
         let Some(p) = paquete_de(i.codigo) else { continue };
@@ -254,7 +257,7 @@ pub fn idiomas(a: &Ajustes, modelos: &Path, todos: bool) -> Vec<ui::Opcion> {
         let nota = if esta {
             "Descargado".into()
         } else {
-            let megas = p.archivos().map(|a| a.descarga()).sum::<u64>().div_ceil(1_000_000);
+            let megas = (comun + p.archivos().map(|a| a.descarga()).sum::<u64>()).div_ceil(1_000_000);
             let otros: Vec<_> = lista.iter().filter(|o| *o != i && paquete_de(o.codigo) == Some(p)).collect();
             match otros[..] {
                 [o] => format!("{megas} MB, junto con {}", o.nombre.to_lowercase()),
@@ -300,8 +303,13 @@ impl Vista {
         ui.on_es_letra(|t| {
             t.chars().next().is_some_and(|c| !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c))
         });
-        ui.global::<ui::Opciones>()
-            .on_posicion(|v, valor| v.iter().position(|o| o.valor == valor).map_or(-1, |i| i as i32));
+        let opciones = ui.global::<ui::Opciones>();
+        opciones.on_posicion(|v, valor| v.iter().position(|o| o.valor == valor).map_or(-1, |i| i as i32));
+        opciones.on_saltar(|v, desde, letra| {
+            let (n, letra) = (v.row_count(), plano(&letra));
+            let empieza = |i: &usize| v.row_data(*i).is_some_and(|o| plano(&o.nombre).starts_with(&letra));
+            (1..=n).map(|k| (desde as usize + k) % n).find(empieza).map_or(desde, |i| i as i32)
+        });
         Vista { ui: ui.as_weak(), filas, ajustes: RefCell::default(), convertibles: RefCell::default() }
     }
 
@@ -536,7 +544,7 @@ mod tests {
         };
         let codigos = |v: &[(String, String)]| v.iter().map(|o| o.0.clone()).collect::<Vec<_>>().join(" ");
         let v = ver(&a, false);
-        assert_eq!((codigos(&v).as_str(), v[0].1.as_str()), ("es en pt it mas", "33 MB"));
+        assert_eq!((codigos(&v).as_str(), v[0].1.as_str()), ("es en pt it mas", "35 MB"));
         // El elegido se ve aunque no esté descargado; los descargados, también.
         a.idioma = Some("ja".into());
         let p = paquete_de("fr").unwrap();
@@ -546,7 +554,14 @@ mod tests {
         }
         let v = ver(&a, false);
         assert_eq!(codigos(&v), "es en pt it de fr ja mas");
-        assert_eq!((v[4].1.as_str(), v[6].1.as_str()), ("Descargado", "39 MB"));
+        assert_eq!((v[4].1.as_str(), v[6].1.as_str()), ("Descargado", "42 MB"));
+        // Lo común a todos solo se cuenta mientras falta, como en la hoja de descarga.
+        let comun = Paquete::TinyComun;
+        std::fs::create_dir_all(comun.carpeta(d.path())).unwrap();
+        for f in comun.archivos() {
+            std::fs::File::create(comun.carpeta(d.path()).join(f.nombre)).unwrap().set_len(f.bytes).unwrap();
+        }
+        assert_eq!(ver(&a, false)[0].1, "33 MB");
         let todos = ver(&a, true);
         assert_eq!(todos.len(), a.transcriptor.idiomas().len());
         assert!(todos.contains(&("tr".into(), "32 MB, junto con azerí".into())));

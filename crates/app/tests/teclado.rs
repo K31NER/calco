@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use calco_app::{
-    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Opciones, Principal},
+    ui::{Acciones, Ayuda, Casilla, Fila, Guardados, Opcion, Opciones, Principal},
     ventana::Vista,
 };
 use calco_nucleo::{Elemento, Tipo};
@@ -185,6 +185,36 @@ fn se_maneja_con_el_teclado() {
     assert_eq!(dicho(), ["cerrar"]);
 
     llega_algo_con_la_ventana_abierta(&ui);
+
+    // El menú de idiomas: las letras saltan sin mirar tildes, y Mayús no lo cierra.
+    let o = ui.global::<Opciones>();
+    let nombres = ["Alemán", "Árabe", "Español", "Estonio", "Japonés"];
+    o.on_idiomas(move |_| {
+        let una = |n: &&str| Opcion { valor: (*n).into(), nombre: (*n).into(), nota: "33 MB".into() };
+        ModelRc::new(VecModel::from(nombres.iter().map(una).collect::<Vec<_>>()))
+    });
+    let h = hecho.clone();
+    o.on_cambiar(move |clave, valor| h.borrow_mut().push(format!("{clave} {valor}")));
+    o.set_idioma("Español".into());
+    ui.set_pestana(2);
+    for (teclas, elegido) in [
+        (vec!["j".into()], "Japonés"),
+        (vec!["e".into()], "Estonio"),
+        (vec!["e".into(), "e".into()], "Español"),
+        (vec![Key::Shift.into(), "A".into(), "a".into()], "Árabe"),
+        (vec!["x".into()], "Español"),
+        (vec![Key::Home.into()], "Alemán"),
+        (vec![Key::End.into()], "Japonés"),
+    ] {
+        ui.invoke_abrir_menu("idioma".into());
+        v.request_redraw();
+        v.draw_if_needed(|r| _ = r.render(&mut vec![PremultipliedRgbaColor::default(); 364 * 500], 364));
+        slint::platform::update_timers_and_animations();
+        teclas.into_iter().for_each(&tecla);
+        tecla(Key::Return.into());
+        assert_eq!(dicho(), [format!("idioma {elegido}")]);
+    }
+    ui.set_pestana(0);
 
     // Guardar un resultado de la IA abre la hoja de la carpeta: se escribe su nombre, no una búsqueda.
     g.set_hoja(0);

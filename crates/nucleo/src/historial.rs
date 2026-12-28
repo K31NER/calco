@@ -384,7 +384,7 @@ fn huella(n: &Nuevo) -> Vec<u8> {
 
 /// En minúsculas y sin tildes, para buscar.
 /// Sin tildes ni mayúsculas, para buscar.
-pub(crate) fn plano(t: &str) -> String {
+pub fn plano(t: &str) -> String {
     t.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
 
