@@ -3,8 +3,8 @@
 
 use std::{path::PathBuf, ptr::null, sync::OnceLock, sync::mpsc, time::Duration};
 
-use calco_app::portapapeles::{escribir, escuchar, leer};
-use calco_nucleo::{Elemento, Nuevo, Tipo};
+use calco_app::portapapeles::{copiar, escribir, escuchar, leer};
+use calco_nucleo::{Elemento, Historial, Nuevo, Tipo};
 use serial_test::serial;
 use windows_sys::Win32::{
     Foundation::GENERIC_ALL,
@@ -255,4 +255,31 @@ fn deja_terminar_al_que_copia() {
     }
     assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Nuevo::Texto("a b c".into()));
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "un solo aviso");
+}
+
+/// Lo capturado queda copiado y el primero, una sola vez, y lo que copió el usuario
+/// mientras tanto sigue en la lista.
+#[test]
+#[serial]
+fn lo_capturado_se_copia_y_se_registra_una_vez() {
+    aislar();
+    let d = tempfile::TempDir::new().unwrap();
+    let (mut h, _) = Historial::abrir(d.path()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let _escucha = escuchar(move |n| tx.send(n.unwrap()).unwrap()).unwrap();
+    poner(&[(CF_UNICODETEXT as u32, &utf16("lo del usuario"))]);
+    let suyo = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.agregar(suyo, 1).unwrap();
+    for ahora in [2, 3] {
+        copiar("Lo que se oyó.", &mut h, ahora).unwrap();
+    }
+    assert!(rx.recv_timeout(Duration::from_millis(400)).is_err(), "no se registra otra vez");
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto("Lo que se oyó.".into())));
+    let lista = |h: &Historial| h.lista("", 9).unwrap().into_iter().map(|e| e.texto).collect::<Vec<_>>();
+    assert_eq!(lista(&h), ["Lo que se oyó.", "lo del usuario"]);
+    // Sin voz, todo queda como estaba.
+    poner(&[(CF_UNICODETEXT as u32, &utf16("otra cosa"))]);
+    copiar("  ", &mut h, 4).unwrap();
+    assert_eq!(leer().unwrap(), Some(Nuevo::Texto("otra cosa".into())));
+    assert_eq!(lista(&h).len(), 2);
 }

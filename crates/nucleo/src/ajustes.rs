@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Apertura, Color, archivo,
+    captura::AjustesCaptura,
     historial::apartar,
     ia::{Transcriptor, Voz},
 };
@@ -82,7 +83,7 @@ pub enum Salida {
     Carpeta(PathBuf),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ajustes {
     pub diseno: Diseno,
@@ -97,6 +98,8 @@ pub struct Ajustes {
     pub salida: Salida,
     /// Abrir Calco al iniciar Windows. `None` si no se ha tocado: sí.
     pub arranque: Option<bool>,
+    /// Lo de pasar a texto lo que suena.
+    pub captura: AjustesCaptura,
     /// Inicio de sesión de Windows en el que se limpió por última vez; 0 si no se sabe.
     pub sesion: i64,
     /// En qué idioma se transcribe. `None` es que lo adivine el modelo, si sabe.
@@ -125,6 +128,7 @@ impl Default for Ajustes {
             reposo: Default::default(),
             salida: Default::default(),
             arranque: None,
+            captura: Default::default(),
             sesion: 0,
             idioma: transcriptor.idioma_inicial(),
             traducir_a: None,
@@ -160,6 +164,7 @@ impl Ajustes {
             a.version = VERSION;
         }
         a.poner_transcriptor(a.transcriptor);
+        a.captura.limitar();
         Ok((a, Apertura::Normal))
     }
 
@@ -186,6 +191,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::captura::{Escucha, Lado, Modo};
     use tempfile::TempDir;
 
     fn con(json: &str) -> Ajustes {
@@ -218,6 +224,17 @@ mod tests {
             reposo: Reposo::Quince,
             salida: Salida::Carpeta("C:/Año ñ".into()),
             arranque: Some(false),
+            captura: AjustesCaptura {
+                modo: Modo::Reunion,
+                escucha_portapapeles: Escucha::Ambos,
+                escucha_reunion: Escucha::Microfono,
+                tope: 1,
+                cada: 60,
+                carpeta: Some("C:/Actas ñ".into()),
+                marcador: true,
+                lado: Lado::Derecha,
+                sitio: Some(0.25),
+            },
             sesion: 7,
             idioma: Some("fr".into()),
             version: 2,
@@ -305,6 +322,10 @@ mod tests {
     fn un_campo_que_falta_usa_su_valor_inicial() {
         let a = con(r#"{"diseno":"Lista"}"#);
         assert_eq!((a.diseno, a.tamano), (Diseno::Lista, Tamano::M));
+        assert_eq!(a.captura, AjustesCaptura::default());
+        let c = con(r#"{"captura":{"modo":"Reunion","tope":99,"cada":0,"sitio":7}}"#).captura;
+        assert_eq!((c.modo, c.escucha(), c.tope, c.cada), (Modo::Reunion, Escucha::Ambos, 5, 30));
+        assert_eq!((c.sitio, c.carpeta), (Some(1.0), None));
     }
 
     #[test]

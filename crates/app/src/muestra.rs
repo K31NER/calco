@@ -1,6 +1,6 @@
 //! `calco --muestra`: la ventana con datos de ejemplo, sin tocar el historial.
 //!
-//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|color|paleta|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|traducir|origen|destinos|retraducir|archivo|descarga|formatos|fallo] [archivo.png]`
+//! `calco --muestra [lista|foco] [oscuro|claro] [s|m|l] [copiado|vacio|guardados|carpeta|nueva|texto|destino|borrar|ajustes|color|paleta|menu|modelos|idiomas|todos|memoria|dias|pregunta|aviso|acerca|sinfilee|trabajando|resultado|traducir|origen|destinos|retraducir|archivo|descarga|formatos|fallo|capturar|reunion|grabando|voces|indicador|marcador] [archivo.png]`
 //! El color de Calco es `windows` o su código: `calco --muestra ajustes 2f9e5f`.
 //! Con un archivo, guarda la imagen de la ventana y termina.
 
@@ -174,10 +174,101 @@ fn ayuda(ui: &Principal, hay: &impl Fn(&str) -> bool) {
     }
 }
 
+/// Capturar audio: la hoja en sus dos modos y la tira de cuando está en marcha.
+fn captura(ui: &Principal, hay: &impl Fn(&str) -> bool) {
+    let c = ui.global::<crate::ui::Captura>();
+    c.set_nombre_libre("Reunión 1 - 28-12-26".into());
+    c.set_hoja(hay("capturar") || hay("reunion"));
+    if hay("grabando") {
+        c.set_fase(if hay("pausa") { 3 } else { 2 });
+        c.set_reunion(true);
+        c.set_tiempo("12:34".into());
+    }
+}
+
+/// Las ventanas de mientras se graba: `indicador [clip|pausa|copiado|guardada|largo]` y
+/// `marcador [clip|pausa|abierto|derecha]`.
+fn flotante(args: &[String], hay: &impl Fn(&str) -> bool) -> Result<()> {
+    let mut ajustes = Ajustes::default();
+    ventana::cambiar(&mut ajustes, "tema", if hay("claro") { "claro" } else { "oscuro" });
+    for c in args.iter().filter(|a| *a == "windows" || leer_color(a).is_some()) {
+        ventana::cambiar(&mut ajustes, "color", c);
+    }
+    let fase = if hay("pausa") { 3 } else { 2 };
+    let (tiempo, nota, frase) = match (hay("clip"), fase) {
+        (true, _) => ("1:24", " de 5:00", "publicamos la versión nueva y avisamos a los clientes."),
+        (_, 3) => ("12:44", " en pausa", "No se está grabando"),
+        _ => ("12:44", " · guardado hace 14 s", "publicamos la versión nueva y avisamos a los clientes."),
+    };
+    if hay("marcador") {
+        let v = crate::ui::Marcador::new()?;
+        ventana::tenir(&v.global::<crate::ui::Tema>(), &ajustes);
+        v.set_reunion(!hay("clip"));
+        v.set_fase(fase);
+        v.set_tiempo(tiempo.into());
+        v.set_derecha(hay("derecha"));
+        v.show()?;
+        // Sin el ratón encima se cerraría antes de la foto.
+        let (debil, abierto) = (v.as_weak(), hay("abierto"));
+        slint::Timer::single_shot(Duration::from_millis(200), move || {
+            if let Some(v) = debil.upgrade() {
+                v.set_abierto(abierto);
+            }
+        });
+        fotografiar(args, &v);
+        slint::run_event_loop()?;
+        return Ok(());
+    }
+    let v = crate::ui::Indicador::new()?;
+    ventana::tenir(&v.global::<crate::ui::Tema>(), &ajustes);
+    v.set_reunion(!hay("clip"));
+    v.set_fase(fase);
+    v.set_tiempo(tiempo.into());
+    v.set_nota(nota.into());
+    v.set_frase(crate::app::captura::ultimas(frase, if hay("clip") { 42 } else { 34 }).into());
+    for (que, bien, t) in [
+        ("copiado", true, "Copiado. Pégalo con Ctrl + V"),
+        ("guardada", true, "Guardada: Reunión 1 - 28-12-26"),
+        (
+            "largo",
+            false,
+            "Windows no deja usar el micrófono. Actívalo en Configuración, Privacidad y seguridad, Micrófono",
+        ),
+    ] {
+        if hay(que) {
+            v.set_bien(bien);
+            v.set_con_abrir(que == "guardada");
+            v.set_aviso(t.into());
+        }
+    }
+    v.show()?;
+    fotografiar(args, &v);
+    slint::run_event_loop()?;
+    Ok(())
+}
+
+/// Si se pidió un archivo, guarda la imagen de la ventana y termina.
+fn fotografiar<V: ComponentHandle + 'static>(args: &[String], v: &V) {
+    let Some(ruta) = args.iter().find(|a| a.ends_with(".png") && !a.ends_with(".mini.png")).cloned() else { return };
+    let debil = v.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(400), move || {
+        if let Some(foto) = debil.upgrade().and_then(|u| u.window().take_snapshot().ok()) {
+            let (w, h) = (foto.width(), foto.height());
+            if let Err(e) = image::save_buffer(&ruta, foto.as_bytes(), w, h, image::ColorType::Rgba8) {
+                eprintln!("no se guardó {ruta}: {e}");
+            }
+        }
+        let _ = slint::quit_event_loop();
+    });
+}
+
 pub fn correr(args: &[String]) -> Result<()> {
     ventana::preparar_slint()?;
-    let ui = Principal::new()?;
     let hay = |t: &str| args.iter().any(|a| a == t);
+    if hay("indicador") || hay("marcador") {
+        return flotante(args, &hay);
+    }
+    let ui = Principal::new()?;
     let mut ajustes = Ajustes { atajo: Some(calco_nucleo::Atajo::WinV), ..Ajustes::default() };
     for (clave, valores) in
         [("diseno", ["lista", "foco", ""]), ("tema", ["oscuro", "claro", ""]), ("tamano", ["s", "m", "l"])]
@@ -185,6 +276,9 @@ pub fn correr(args: &[String]) -> Result<()> {
         for v in valores.into_iter().filter(|v| hay(v)) {
             ventana::cambiar(&mut ajustes, clave, v);
         }
+    }
+    if hay("reunion") {
+        ventana::cambiar(&mut ajustes, "captura-modo", "reunion");
     }
     if hay("dias") {
         ajustes.limpieza = Limpieza::CadaDias(4);
@@ -216,13 +310,14 @@ pub fn correr(args: &[String]) -> Result<()> {
         let v = ventana::idiomas(&Ajustes::default(), std::path::Path::new("C:/no/existe"), todos);
         slint::ModelRc::new(slint::VecModel::from(v))
     });
-    ui.set_pestana(if hay("ajustes") || hay("color") || hay("sinfilee") || menu.is_some() || hay("dias") {
-        2
-    } else {
-        0
-    });
+    let suyos = ["ajustes", "color", "sinfilee", "dias", "voces"];
+    ui.set_pestana(if menu.is_some() || suyos.into_iter().any(&hay) { 2 } else { 0 });
     guardados(&ui, &hay)?;
     ayuda(&ui, &hay);
+    captura(&ui, &hay);
+    if hay("voces") {
+        ui.invoke_ver_modelos();
+    }
     ui.global::<crate::ui::Opciones>().set_filee(!hay("sinfilee"));
     ui.global::<crate::ui::Opciones>().set_acerca(hay("acerca"));
     if let Some((_, cual)) = menu {
@@ -236,18 +331,7 @@ pub fn correr(args: &[String]) -> Result<()> {
     if hay("aviso") {
         ui.invoke_avisar("Copiado. Esa ventana es de administrador: pégalo tú con Ctrl + V".into());
     }
-    if let Some(ruta) = args.iter().find(|a| a.ends_with(".png") && !a.ends_with(".mini.png")).cloned() {
-        let debil = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(400), move || {
-            if let Some(foto) = debil.upgrade().and_then(|u| u.window().take_snapshot().ok()) {
-                let (w, h) = (foto.width(), foto.height());
-                if let Err(e) = image::save_buffer(&ruta, foto.as_bytes(), w, h, image::ColorType::Rgba8) {
-                    eprintln!("no se guardó {ruta}: {e}");
-                }
-            }
-            let _ = slint::quit_event_loop();
-        });
-    }
+    fotografiar(args, &ui);
     slint::run_event_loop()?;
     Ok(())
 }

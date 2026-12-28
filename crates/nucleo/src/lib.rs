@@ -1,7 +1,8 @@
 //! Núcleo de Calco: historial, guardados, ajustes y limpieza. No sabe nada de ventanas.
 
 mod ajustes;
-mod archivo;
+pub mod archivo;
+pub mod captura;
 mod color;
 mod guardados;
 mod historial;

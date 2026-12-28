@@ -1,7 +1,7 @@
 //! Lo que enseña la ventana: filas, medidas y ajustes.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf, Prefix},
     rc::Rc,
@@ -9,8 +9,9 @@ use std::{
 
 use anyhow::Result;
 use calco_nucleo::{
-    Ajustes, Atajo, Color, Diseno, Elemento, Limpieza, MARCA, Medio, Reposo, Salida, Tamano, Tema, Tipo, contraste,
-    en_la_web,
+    Ajustes, Atajo, Color, Diseno, Elemento, Limpieza, MARCA, Medio, Reposo, Salida, Tamano, Tema, Tipo,
+    captura::{AjustesCaptura, Escucha, Lado, Modo},
+    contraste, en_la_web,
     ia::{Paquete, Transcriptor, Voz},
     idiomas::{VERSOR, paquete_de},
     leer_color, plano,
@@ -22,8 +23,15 @@ use slint::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::HWND, Graphics::Dwm::*, Storage::FileSystem::GetDriveTypeW, System::Registry::*,
-        System::WindowsProgramming::DRIVE_REMOTE, UI::Controls::MARGINS, UI::WindowsAndMessaging::*,
+        Foundation::HWND,
+        Graphics::Dwm::*,
+        Graphics::Gdi::{CreateRectRgn, SetWindowRgn},
+        Storage::FileSystem::GetDriveTypeW,
+        System::Registry::*,
+        System::WindowsProgramming::DRIVE_REMOTE,
+        UI::Controls::MARGINS,
+        UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        UI::WindowsAndMessaging::*,
     },
     w,
 };
@@ -226,6 +234,43 @@ pub fn cambiar(a: &mut Ajustes, clave: &str, valor: &str) -> bool {
         ("arranque", "si" | "no") => a.arranque = Some(valor == "si"),
         ("atajo", "winv") => a.atajo = Some(Atajo::WinV),
         ("atajo", "ctrlaltv") => a.atajo = Some(Atajo::CtrlAltV),
+        (c, v) if c.starts_with("captura-") => return cambiar_captura(&mut a.captura, c, v),
+        _ => return false,
+    }
+    *a != antes
+}
+
+/// Las de capturar audio.
+fn cambiar_captura(a: &mut AjustesCaptura, clave: &str, valor: &str) -> bool {
+    let antes = a.clone();
+    match (clave, valor) {
+        ("captura-modo", "portapapeles") => a.modo = Modo::Portapapeles,
+        ("captura-modo", "reunion") => a.modo = Modo::Reunion,
+        ("captura-escucha", v) => {
+            let e = match v {
+                "pc" => Escucha::Pc,
+                "microfono" => Escucha::Microfono,
+                "ambos" => Escucha::Ambos,
+                _ => return false,
+            };
+            // Cada modo recuerda la suya.
+            match a.modo {
+                Modo::Portapapeles => a.escucha_portapapeles = e,
+                Modo::Reunion => a.escucha_reunion = e,
+            }
+        }
+        ("captura-tope", "1" | "3" | "5") => a.tope = valor.parse().unwrap_or(5),
+        ("captura-cada", "15" | "30" | "60") => a.cada = valor.parse().unwrap_or(30),
+        ("captura-carpeta", "escritorio") => a.carpeta = None,
+        ("captura-carpeta", c) if Path::new(c).is_absolute() => a.carpeta = Some(c.into()),
+        ("captura-mientras", "indicador" | "marcador") => a.marcador = valor == "marcador",
+        ("captura-lado", "izquierda" | "derecha") => {
+            a.lado = if valor == "derecha" { Lado::Derecha } else { Lado::Izquierda };
+            // El sitio al que se arrastró era del otro lado.
+            if a.lado != antes.lado {
+                a.sitio = None;
+            }
+        }
         _ => return false,
     }
     *a != antes
@@ -297,9 +342,66 @@ pub fn idiomas_al_traducir(origen: Option<&str>) -> slint::ModelRc<ui::Opcion> {
 /// Prepara Slint: sin botón en la barra de tareas y con fondo translúcido.
 pub fn preparar_slint() -> Result<()> {
     slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|a| a.with_skip_taskbar(true).with_transparent(true))
+        .with_winit_window_attributes_hook(|a| {
+            a.with_skip_taskbar(true).with_transparent(true).with_active(!SIN_ACTIVAR.get())
+        })
         .select()?;
     Ok(())
+}
+
+thread_local! {
+    static SIN_ACTIVAR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Crea una ventana que al aparecer no se queda con el foco.
+pub(crate) fn sin_activar<V: ComponentHandle>(
+    nueva: impl FnOnce() -> Result<V, slint::PlatformError>,
+) -> Result<V, slint::PlatformError> {
+    SIN_ACTIVAR.set(true);
+    let v = nueva();
+    if let Ok(v) = &v {
+        // Slint prepara la ventana la primera vez que se le pide.
+        v.window();
+    }
+    SIN_ACTIVAR.set(false);
+    v
+}
+
+/// Tampoco al pulsarla. Siempre encima y fuera de Alt + Tab.
+pub(crate) fn sin_foco(h: HWND) {
+    const COMO: u32 = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    unsafe {
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | COMO as isize);
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+
+/// Deja a la vista, y al ratón, solo este trozo de arriba de la ventana.
+pub(crate) fn cinta(h: HWND, desde: i32, (ancho, alto): (i32, i32)) {
+    // Desde aquí la región es de Windows.
+    unsafe { SetWindowRgn(h, CreateRectRgn(desde, 0, desde + ancho, alto), 1) };
+}
+
+/// Mientras exista esta ventana, al apagar Windows se guarda lo que se esté capturando.
+/// `recortada` si va a llevar [`cinta`]: entonces Windows le pintaría encima una barra de título.
+pub(crate) fn vigilar(h: HWND, recortada: bool) {
+    unsafe extern "system" fn mirar(h: HWND, m: u32, w: usize, l: isize, id: usize, recortada: usize) -> isize {
+        unsafe {
+            match m {
+                // El nombre y el icono ya los tiene; ponerlos otra vez también la pinta.
+                WM_NCPAINT | WM_SETTEXT | WM_SETICON if recortada != 0 => return 0,
+                // Con -1 no la repinta.
+                WM_NCACTIVATE if recortada != 0 => return DefSubclassProc(h, m, w, -1),
+                WM_ENDSESSION if w != 0 => crate::app::apagar(),
+                WM_NCDESTROY => {
+                    RemoveWindowSubclass(h, Some(mirar), id);
+                }
+                _ => {}
+            }
+            DefSubclassProc(h, m, w, l)
+        }
+    }
+    unsafe { SetWindowSubclass(h, Some(mirar), 1, recortada.into()) };
 }
 
 /// Lleva los datos del núcleo a la ventana.
@@ -452,6 +554,22 @@ impl Vista {
         o.set_salida(salida.into());
         o.set_salida_donde(donde.into());
         o.set_reposo(a.reposo.minutos().to_string().into());
+        let c = &a.captura;
+        o.set_captura_modo(if c.modo == Modo::Reunion { "reunion" } else { "portapapeles" }.into());
+        o.set_captura_escucha(match c.escucha() {
+            Escucha::Pc => "pc".into(),
+            Escucha::Microfono => "microfono".into(),
+            Escucha::Ambos => "ambos".into(),
+        });
+        o.set_captura_tope(c.tope.to_string().into());
+        o.set_captura_cada(c.cada.to_string().into());
+        o.set_captura_carpeta(if c.carpeta.is_some() { "otra" } else { "escritorio" }.into());
+        o.set_captura_carpeta_nombre(match &c.carpeta {
+            Some(c) => recortar(&c.file_name().unwrap_or(c.as_os_str()).to_string_lossy(), 22).into(),
+            None => "Escritorio".into(),
+        });
+        o.set_captura_mientras(if c.marcador { "marcador" } else { "indicador" }.into());
+        o.set_captura_lado(if c.lado == Lado::Derecha { "derecha" } else { "izquierda" }.into());
         let (ancho, alto) = lados(a.tamano);
         ui.set_ancho(ancho);
         ui.set_alto(alto);
@@ -513,7 +631,7 @@ pub fn hwnd(v: &slint::Window) -> Option<HWND> {
     .flatten()
 }
 
-fn oscuro(t: Tema) -> bool {
+pub(crate) fn oscuro(t: Tema) -> bool {
     match t {
         Tema::Oscuro => true,
         Tema::Claro => false,
@@ -727,6 +845,25 @@ mod tests {
         let antes = a.clone();
         assert!(!cambiar(&mut a, "tema", "morado") && !cambiar(&mut a, "nada", "x"));
         assert_eq!(a, antes);
+    }
+
+    #[test]
+    fn lo_de_la_captura_se_cambia() {
+        let mut a = Ajustes::default();
+        assert!(cambiar(&mut a, "captura-escucha", "ambos") && cambiar(&mut a, "captura-modo", "reunion"));
+        assert!(cambiar(&mut a, "captura-escucha", "pc"));
+        assert_eq!((a.captura.escucha_portapapeles, a.captura.escucha_reunion), (Escucha::Ambos, Escucha::Pc));
+        assert!(cambiar(&mut a, "captura-tope", "1") && cambiar(&mut a, "captura-cada", "60"));
+        assert!(cambiar(&mut a, "captura-mientras", "marcador") && cambiar(&mut a, "captura-carpeta", "C:\\Actas"));
+        a.captura.sitio = Some(0.5);
+        assert!(cambiar(&mut a, "captura-lado", "derecha"));
+        assert_eq!((a.captura.sitio, a.captura.tope, a.captura.cada), (None, 1, 60));
+        let antes = a.clone();
+        for (c, v) in [("tope", "2"), ("cada", "0"), ("lado", "arriba"), ("carpeta", "Actas"), ("nada", "")] {
+            assert!(!cambiar(&mut a, &format!("captura-{c}"), v), "{c}");
+        }
+        assert_eq!(a, antes);
+        assert!(cambiar(&mut a, "captura-carpeta", "escritorio") && a.captura.carpeta.is_none());
     }
 
     #[test]

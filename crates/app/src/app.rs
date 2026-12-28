@@ -4,7 +4,9 @@
 //! solo mandan avisos con [`en_la_ventana`].
 
 mod ayudas;
+pub(crate) mod captura;
 mod carpetas;
+mod flotante;
 mod medios;
 mod visor;
 
@@ -60,6 +62,13 @@ pub fn en_la_ventana(f: impl FnOnce(&Rc<App>) + Send + 'static) {
     });
 }
 
+/// Windows se apaga: al volver de aquí se acaba Calco.
+pub(crate) fn apagar() {
+    if let Some(app) = APP.with_borrow(Clone::clone) {
+        app.acabar_captura(Duration::from_secs(3));
+    }
+}
+
 /// Lleva al historial algo nuevo. La miniatura se hace en otro hilo, para no parar la ventana.
 fn recibir(n: Result<Nuevo>, elegir: bool) {
     let hacer = move || {
@@ -94,6 +103,7 @@ pub struct App {
     pendiente_hoja: RefCell<carpetas::Pendiente>,
     ayudas: ayudas::Ayudas,
     medios: medios::Medios,
+    captura: captura::Captura,
     vigia: RefCell<Option<Vigia>>,
     escucha: RefCell<Option<Escucha>>,
     destino: Cell<Destino>,
@@ -139,6 +149,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
         pendiente_hoja: RefCell::default(),
         ayudas,
         medios,
+        captura: captura::Captura::default(),
         vigia: RefCell::default(),
         escucha: RefCell::default(),
         destino: Cell::default(),
@@ -162,6 +173,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.conectar_carpetas();
     app.conectar_ayudas();
     app.conectar_medios();
+    app.conectar_captura();
     let _frente = pegar::recordar_frente();
     APP.set(Some(app.clone()));
 
@@ -189,6 +201,10 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.ayudas.cancelar();
     app.callar();
     app.cerrar_visor();
+    // Terminar puede tardar: que no se quede nada a la vista.
+    app.soltar_flotante();
+    let _ = app.ui.hide();
+    app.acabar_captura(Duration::from_secs(5));
     APP.take();
     Ok(())
 }
@@ -416,6 +432,10 @@ impl App {
         self.vista.poner_ajustes(&nuevos);
         self.vista.vestir(&nuevos);
         self.ayudas.reposar(nuevos.reposo);
+        self.tenir_flotante();
+        if clave.starts_with("captura-") {
+            self.poner_nombre_libre();
+        }
         if clave == "arranque" {
             self.poner_arranque(true);
         }

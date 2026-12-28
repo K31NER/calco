@@ -41,6 +41,12 @@ image, transcribe audio, translate, read aloud or convert the file, **all on you
 - **Translate your way**: Calco detects the language and remembers which one you translate into. If it gets it wrong, or
   you want another, change it above the result and it translates again right away. Spanish, English, German, French,
   Greek, Italian, Dutch, Polish, Portuguese and Romanian.
+- **Audio capture** (*Capturar audio*): turns what your PC is playing, your microphone, or both into text. In
+  *Portapapeles* (clipboard) mode, limited to 1, 3 or 5 minutes, the text is copied when you stop. *Reunión* (meeting)
+  mode has no limit, can be paused, and keeps saving to a timestamped `.md` file; when listening to both, it separates what
+  you say from what others say. An indicator or a bookmark is always visible while recording. Sound is processed on your
+  PC and never saved: only the text is kept. **Tell the other people before you transcribe a conversation**: in many places
+  the law requires their consent.
 - **Background removal**, offline once its model is downloaded. Logos and text on a plain background are cut out by color;
   photos use a small model that does well with a clear subject and fails on cluttered scenes.
 - **Converter**: images, audio, HTML and documents to other formats with [Filee](https://github.com/KnifeLemon/Filee),

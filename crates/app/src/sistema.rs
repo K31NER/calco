@@ -2,7 +2,11 @@
 
 use std::{
     ffi::OsString,
-    os::windows::{ffi::OsStringExt, io::AsRawHandle, process::CommandExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        io::AsRawHandle,
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command},
     ptr::{null, null_mut},
@@ -10,7 +14,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use calco_nucleo::Tamano;
+use calco_nucleo::{Tamano, captura::Momento};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, POINT, RECT},
     Graphics::Gdi::*,
@@ -21,8 +25,8 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices},
-        Shell::{FOLDERID_Desktop, FOLDERID_Downloads, SHGetKnownFolderPath},
-        WindowsAndMessaging::{GetCursorPos, GetWindowRect},
+        Shell::{FOLDERID_Desktop, FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW},
+        WindowsAndMessaging::{GetCursorPos, GetWindowRect, SW_SHOWNORMAL},
     },
 };
 use windows_sys::core::{GUID, PCWSTR, w};
@@ -108,6 +112,11 @@ pub(crate) fn rectangulo(h: HWND) -> ((i32, i32), (i32, i32)) {
 /// El monitor donde está una ventana.
 pub(crate) fn monitor_de(h: HWND) -> Monitor {
     monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
+}
+
+pub(crate) fn monitor_del_cursor() -> Monitor {
+    let (x, y) = cursor();
+    monitor(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
 }
 
 /// Dónde dejar una ventana ya abierta que cambia de tamaño.
@@ -199,6 +208,17 @@ pub fn programa(ruta: &Path) -> Command {
     c
 }
 
+/// Con su programa de siempre; si no tiene ninguno, lo señala en el Explorador.
+pub fn abrir_archivo(r: &Path) {
+    let ruta: Vec<u16> = r.as_os_str().encode_wide().chain([0]).collect();
+    let hecho = unsafe { ShellExecuteW(null_mut(), w!("open"), ruta.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    // Por debajo de 32 son errores.
+    if hecho as usize <= 32 {
+        // El Explorador no entiende las comillas que pone Rust.
+        let _ = programa("explorer.exe".as_ref()).raw_arg(format!("/select,\"{}\"", r.display())).spawn();
+    }
+}
+
 const ARRANQUE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 /// Donde el Administrador de tareas apunta lo que el usuario deshabilita.
 const PERMITIDOS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
@@ -272,6 +292,19 @@ pub fn fecha() -> String {
         let mut t = std::mem::zeroed();
         GetLocalTime(&mut t);
         format!("{}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    }
+}
+
+/// Este instante, con la fecha y la hora de aquí.
+pub fn momento() -> Momento {
+    unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        Momento {
+            fecha: (t.wYear, t.wMonth as u8, t.wDay as u8),
+            hora: (t.wHour as u8, t.wMinute as u8),
+            ms: ahora() as u64,
+        }
     }
 }
 

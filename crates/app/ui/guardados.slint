@@ -58,7 +58,7 @@ component Insignia inherits Rectangle {
     }
 }
 
-component Campo inherits Rectangle {
+export component Campo inherits Rectangle {
     in-out property <string> texto <=> entrada.text;
     in property <string> pista;
     callback aceptado();

@@ -1,0 +1,337 @@
+import { Tema } from "tema.slint";
+import { Boton, BotonIcono, Icono, Pulsable } from "piezas.slint";
+import { Captura } from "captura.slint";
+
+// Las dos ventanas que se ven mientras se graba. Nunca toman el foco.
+
+component Redondo inherits Pulsable {
+    in property <image> icono;
+    in property <bool> rojo;
+    in property <length> lado: 34px;
+    width: lado;
+    height: lado;
+    radio: lado / 2;
+    Rectangle {
+        border-radius: root.radio;
+        background: root.rojo ? Captura.rojo : root.encima ? Tema.borde : Tema.capa2;
+        opacity: root.rojo && root.encima ? 0.85 : 1;
+        Icono {
+            source: root.icono;
+            colorize: root.rojo ? Tema.pagina : Tema.texto;
+        }
+    }
+}
+
+export component Indicador inherits Window {
+    in property <bool> oscuro <=> Tema.oscuro;
+    // Como en Captura: 1 preparando, 2 grabando, 3 en pausa, 4 terminando.
+    in property <int> fase: 1;
+    in property <bool> reunion;
+    in property <string> tiempo: "0:00";
+    // Va detrás del tiempo, más suave.
+    in property <string> nota;
+    in property <string> frase;
+    // Cómo acabó. Vacío mientras dura.
+    in property <string> aviso;
+    in property <bool> bien;
+    in property <bool> con-abrir;
+    out property <length> ancho: 350px;
+    out property <length> alto: aviso == "" ? 56px : max(50px, letrero.preferred-height + 26px);
+    callback agarrar();
+    callback arrastrar();
+    callback ocultar();
+    callback pausar();
+    callback parar();
+    callback abrir();
+
+    title: "Grabación de Calco";
+    icon: @image-url("../../../assets/icono.png");
+    no-frame: true;
+    always-on-top: true;
+    background: Tema.menu;
+    width: ancho;
+    height: alto;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13.5px;
+
+    TouchArea {
+        mouse-cursor: move;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.agarrar();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.arrastrar();
+            }
+        }
+    }
+    if root.aviso == "": HorizontalLayout {
+        padding: 11px;
+        padding-left: 14px;
+        spacing: 9px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 9px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Captura.rojo;
+                        opacity: root.fase == 2 ? 1 : 0.35;
+                    }
+                }
+                HorizontalLayout {
+                    Text {
+                        text: root.fase == 1 ? "Preparando…" : root.fase == 4 ? "Terminando…" : root.tiempo;
+                        color: Tema.texto;
+                        font-weight: 600;
+                    }
+                    if root.fase == 2 || root.fase == 3: Text {
+                        text: root.nota;
+                        color: Tema.texto3;
+                    }
+                }
+            }
+            Rectangle {
+                height: 17px;
+                clip: true;
+                // Si no cabe, se ve el final, que es lo último que se dijo.
+                Text {
+                    x: min(0px, parent.width - self.preferred-width);
+                    width: self.preferred-width;
+                    text: root.frase;
+                    color: Tema.texto2;
+                    font-size: 12.5px;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            BotonIcono {
+                icono: @image-url("iconos/chevron-up.svg");
+                nombre: "Ocultar en un marcador";
+                pulsado => { root.ocultar(); }
+            }
+        }
+        if root.reunion && root.fase == 2: VerticalLayout {
+            alignment: center;
+            Redondo {
+                icono: @image-url("iconos/pause.svg");
+                nombre: "Pausar";
+                pulsado => { root.pausar(); }
+            }
+        }
+        if root.fase == 3: VerticalLayout {
+            alignment: center;
+            Boton {
+                height: 34px;
+                texto: "Reanudar";
+                icono: @image-url("iconos/play.svg");
+                principal: true;
+                pulsado => { root.pausar(); }
+            }
+        }
+        if root.fase != 4: VerticalLayout {
+            alignment: center;
+            Redondo {
+                rojo: true;
+                icono: @image-url("iconos/square.svg");
+                nombre: "Parar";
+                pulsado => { root.parar(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        visible: root.aviso != "";
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Icono {
+                source: root.bien ? @image-url("iconos/check.svg") : @image-url("iconos/mic.svg");
+                colorize: root.bien ? Tema.acento : Tema.texto3;
+            }
+        }
+        letrero := Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            // Para saber cuánto ocupa antes de que la ventana cambie de alto.
+            preferred-width: 0;
+            text: root.aviso;
+            color: Tema.texto;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        if root.con-abrir: VerticalLayout {
+            alignment: center;
+            Boton {
+                texto: "Abrir";
+                pulsado => { root.abrir(); }
+            }
+        }
+    }
+}
+
+// Una cinta de libro que cuelga del borde de arriba. Al pasar el ratón enseña lo demás.
+export component Marcador inherits Window {
+    in property <bool> oscuro <=> Tema.oscuro;
+    in property <int> fase: 1;
+    in property <bool> reunion;
+    in property <string> tiempo: "0:00";
+    in property <bool> derecha;
+    in-out property <bool> abierto;
+    property <length> ficha: reunion ? 188px : 148px;
+    out property <length> ancho: 28px + ficha;
+    out property <length> alto: 62px;
+    out property <length> ancho-cinta: 28px;
+    out property <length> alto-cinta: abierto ? 62px : 44px;
+    property <bool> dentro: cinta.has-hover || fondo.has-hover || pausa.encima || parar.encima;
+    // La cinta creció o volvió a su sitio.
+    callback cambio();
+    callback agarrar();
+    callback arrastrar();
+    callback soltar();
+    callback pausar();
+    callback parar();
+    changed dentro => {
+        if (self.dentro) {
+            root.abierto = true;
+        }
+    }
+    changed abierto => { root.cambio(); }
+
+    title: "Marcador de Calco";
+    icon: @image-url("../../../assets/icono.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: ancho;
+    height: alto;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13.5px;
+
+    // Entre un botón y otro no se cierra.
+    Timer {
+        interval: 300ms;
+        running: root.abierto && !root.dentro;
+        triggered => { root.abierto = false; }
+    }
+    if root.abierto: Rectangle {
+        x: root.derecha ? 0px : 28px;
+        y: -12px;
+        width: root.ficha;
+        height: 62px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Tema.borde;
+        background: Tema.menu;
+    }
+    // Tapa las esquinas redondas del lado de la cinta.
+    if root.abierto: Rectangle {
+        x: root.derecha ? root.ficha - 12px : 28px;
+        y: 0;
+        width: 12px;
+        height: 50px;
+        background: Tema.menu;
+    }
+    fondo := TouchArea {
+        x: root.derecha ? 0px : 28px;
+        y: 0;
+        width: root.ficha;
+        height: 50px;
+        enabled: root.abierto;
+    }
+    Rectangle {
+        x: root.derecha ? 0px : 28px;
+        y: 0;
+        width: root.ficha;
+        height: 50px;
+        visible: root.abierto;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.tiempo;
+                    color: Tema.texto;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.fase == 1 ? "Preparando…" : root.fase == 4 ? "Terminando…" : root.fase == 3 ? "En pausa" : root.reunion ? "Reunión" : "Portapapeles";
+                    color: Tema.texto3;
+                    font-size: 12px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                pausa := Redondo {
+                    visible: root.reunion && (root.fase == 2 || root.fase == 3);
+                    lado: root.reunion ? 30px : 0px;
+                    icono: root.fase == 3 ? @image-url("iconos/play.svg") : @image-url("iconos/pause.svg");
+                    nombre: root.fase == 3 ? "Reanudar" : "Pausar";
+                    pulsado => { root.pausar(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                parar := Redondo {
+                    visible: root.fase != 4;
+                    lado: 30px;
+                    rojo: true;
+                    icono: @image-url("iconos/square.svg");
+                    nombre: "Parar";
+                    pulsado => { root.parar(); }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: root.derecha ? root.ficha : 0px;
+        y: 0;
+        width: 28px;
+        height: root.alto-cinta;
+        accessible-role: button;
+        accessible-label: "Mostrar la grabación";
+        Image {
+            width: 28px;
+            height: 100%;
+            source: root.abierto ? @image-url("iconos/cinta-larga.svg") : @image-url("iconos/cinta.svg");
+            colorize: root.fase == 3 ? Tema.texto3 : Tema.acento;
+        }
+        Icono {
+            y: 12px;
+            lado: 14px;
+            source: root.fase == 3 ? @image-url("iconos/pause.svg") : @image-url("iconos/mic.svg");
+            colorize: Tema.pagina;
+        }
+        cinta := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left) {
+                    if (e.kind == PointerEventKind.down) {
+                        root.agarrar();
+                    } else if (e.kind == PointerEventKind.up) {
+                        root.soltar();
+                    }
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.arrastrar();
+                }
+            }
+        }
+    }
+}

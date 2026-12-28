@@ -2,7 +2,9 @@
 
 mod audio;
 mod descarga;
+pub mod directo;
 mod fondo;
+pub mod grabar;
 mod imagen;
 mod sonido;
 mod texto;
@@ -12,10 +14,15 @@ mod traer;
 mod transcribir;
 mod voz;
 
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, sync::mpsc::Receiver};
 
 use anyhow::{Result, anyhow};
-use calco_nucleo::ia::{Paquete, Peticion, Respuesta, Transcriptor};
+use calco_nucleo::{
+    captura::Quien,
+    ia::{Captura, Paquete, Peticion, Respuesta, Transcriptor},
+};
+use directo::{Orden, Oyente, PorTrozos, Seguir};
+use grabar::Fuente;
 use ort::session::Session;
 
 /// Los motores ya cargados. Cada uno se carga la primera vez que se usa.
@@ -61,9 +68,7 @@ impl Taller {
             descarga::bajar(paquetes, &self.modelos, self.usuario.as_deref(), avance)?;
             return Ok(Respuesta::Hecho);
         }
-        if let Some(falta) = p.paquetes().iter().find(|q| !q.faltan(&self.modelos).is_empty()) {
-            return Err(anyhow!("falta descargar {}", falta.nombre()));
-        }
+        self.comprobar(&p)?;
         let texto = match p {
             Peticion::SacarTexto => {
                 let (motor, dir) = (self.motor(), self.carpeta(Paquete::Ocria));
@@ -76,7 +81,7 @@ impl Taller {
                 let pcm = audio::leer(&ruta)?;
                 Some(match con {
                     Transcriptor::Tiny => {
-                        let idioma = idioma.ok_or_else(|| anyhow!("TinyASR necesita saber el idioma"))?;
+                        let idioma = idioma.ok_or_else(sin_idioma)?;
                         // El de otro paquete se suelta antes de cargar: no caben dos sin necesidad.
                         self.tiny.take_if(|t| !t.sirve(&idioma));
                         cargar(&mut self.tiny, || tiny::Tiny::abrir(&self.modelos, &idioma))?
@@ -122,9 +127,78 @@ impl Taller {
                 let r = cargar(&mut self.recortador, || fondo::Recortador::abrir(&dir))?;
                 Some(r.quitar(adjunto, &carpeta, &nombre)?.to_string_lossy().into_owned())
             }
-            Peticion::Bajar { .. } => None,
+            // Las de la captura no pasan por aquí.
+            Peticion::Bajar { .. }
+            | Peticion::Capturar(_)
+            | Peticion::Pausar
+            | Peticion::Reanudar
+            | Peticion::Parar => None,
         };
         Ok(texto.map_or(Respuesta::Hecho, Respuesta::Texto))
+    }
+
+    fn comprobar(&self, p: &Peticion) -> Result<()> {
+        match p.paquetes().iter().find(|q| !q.faltan(&self.modelos).is_empty()) {
+            Some(falta) => Err(anyhow!("falta descargar {}", falta.nombre())),
+            None => Ok(()),
+        }
+    }
+
+    /// Graba y transcribe hasta que se le diga. Mientras, atiende `ordenes`.
+    pub fn capturar(&self, c: Captura, ordenes: &Receiver<Orden>, decir: &mut dyn FnMut(Respuesta)) -> Respuesta {
+        match self.grabar(c, ordenes, decir) {
+            Ok(()) => Respuesta::Hecho,
+            Err(e) => Respuesta::Fallo(format!("{e:#}")),
+        }
+    }
+
+    fn grabar(&self, c: Captura, ordenes: &Receiver<Orden>, decir: &mut dyn FnMut(Respuesta)) -> Result<()> {
+        self.comprobar(&Peticion::Capturar(c.clone()))?;
+        if c.con == Transcriptor::Cohere {
+            self.runtime()?;
+        }
+        let (fuentes, aviso) =
+            directo::fuentes(c.escucha, |q| Ok(Box::new(grabar::Pista::abrir(q)?) as Box<dyn Fuente>))?;
+        decir(Respuesta::Grabando);
+        if let Some(a) = aviso {
+            decir(Respuesta::Aviso(a));
+        }
+        let quienes: Vec<_> = fuentes.iter().map(|f| f.quien()).collect();
+        directo::capturar(c.tope_s, fuentes, |seguir| self.oyentes(&c, &quienes, seguir), ordenes, decir)
+    }
+
+    /// Carga el modelo que toca y da un oyente por cada fuente. No se queda cargado.
+    fn oyentes(&self, c: &Captura, quienes: &[Quien], seguir: Seguir) -> Result<()> {
+        let whistle = || transcribir::Whistle::abrir(&self.carpeta(Paquete::Whistle));
+        match c.con {
+            Transcriptor::Tiny => {
+                let idioma = c.idioma.as_deref().ok_or_else(sin_idioma)?;
+                let t = tiny::Tiny::abrir(&self.modelos, idioma)?.sin_parrafos()?;
+                seguir(quienes.iter().map(|q| Box::new(t.en_directo(idioma, *q)) as Box<dyn Oyente>).collect());
+            }
+            Transcriptor::Whistle => {
+                let w = whistle()?;
+                let uno = |q: &Quien| PorTrozos::nuevo(*q, |x| w.trozo(x, c.idioma.as_deref()));
+                seguir(quienes.iter().map(|q| Box::new(uno(q)) as Box<dyn Oyente>).collect());
+            }
+            Transcriptor::Cohere => {
+                let modelo = RefCell::new(transcribir::Cohere::abrir(&self.carpeta(Paquete::Cohere))?);
+                // El idioma se reconoce con lo primero que se oiga, y ya no cambia.
+                let idioma = RefCell::new(c.idioma.clone());
+                let w = if c.idioma.is_none() { Some(whistle()?) } else { None };
+                let leer = |x: &[f32]| {
+                    let falta = idioma.borrow().is_none();
+                    if let (true, Some(w)) = (falta, &w) {
+                        let Ok(i) = w.idioma(x) else { return Ok(String::new()) };
+                        idioma.replace(Some(i));
+                    }
+                    let i = idioma.borrow().clone().unwrap_or_default();
+                    modelo.borrow_mut().trozo(x, &i)
+                };
+                seguir(quienes.iter().map(|q| Box::new(PorTrozos::nuevo(*q, leer)) as Box<dyn Oyente>).collect());
+            }
+        }
+        Ok(())
     }
 
     fn whistle(&mut self) -> Result<&mut transcribir::Whistle> {
@@ -143,6 +217,10 @@ impl Taller {
     fn runtime(&self) -> Result<()> {
         Ok(ocria::init_runtime(Some(&self.motor()), 0)?)
     }
+}
+
+fn sin_idioma() -> anyhow::Error {
+    anyhow!("TinyASR necesita saber el idioma")
 }
 
 fn cargar<T>(sitio: &mut Option<T>, abrir: impl FnOnce() -> Result<T>) -> Result<&mut T> {

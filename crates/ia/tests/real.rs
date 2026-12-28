@@ -211,3 +211,40 @@ fn lee_en_voz_alta() {
         assert_eq!(ia.pedir(Peticion::Escuchar { texto, con }, &[]), Respuesta::Hecho);
     }
 }
+
+/// Graba lo que suene en el PC, sea lo que sea, sin enseñarlo.
+#[test]
+#[ignore = "necesita los modelos y graba el PC"]
+fn una_captura_se_pausa_y_se_para() {
+    use calco_nucleo::{captura::Escucha, ia::Captura};
+    let mut ia = Ia::abrir();
+    let c = |tope_s| {
+        Peticion::Capturar(Captura { escucha: Escucha::Pc, con: Transcriptor::Tiny, idioma: Some("es".into()), tope_s })
+    };
+    let mut hasta_el_final = |ordenes: &[(u64, Peticion)], p: Peticion| {
+        let t = Instant::now();
+        enviar(&mut ia.1, &p, &[]).unwrap();
+        assert_eq!(recibir::<Respuesta>(&mut ia.2).unwrap().unwrap().0, Respuesta::Grabando);
+        println!("grabando a los {:?}", t.elapsed());
+        for (ms, o) in ordenes {
+            std::thread::sleep(std::time::Duration::from_millis(*ms));
+            enviar(&mut ia.1, o, &[]).unwrap();
+        }
+        let parado = Instant::now();
+        loop {
+            match recibir::<Respuesta>(&mut ia.2).unwrap().unwrap().0 {
+                Respuesta::Oido(_) => {}
+                r => {
+                    assert_eq!(r, Respuesta::Hecho);
+                    println!("acabó {:?} después de la última orden", parado.elapsed());
+                    return t.elapsed().as_secs_f32();
+                }
+            }
+        }
+    };
+    // En el primer instante y dos veces.
+    hasta_el_final(&[(0, Peticion::Parar), (0, Peticion::Parar)], c(None));
+    hasta_el_final(&[(700, Peticion::Pausar), (700, Peticion::Reanudar), (700, Peticion::Parar)], c(None));
+    let s = hasta_el_final(&[], c(Some(2)));
+    assert!((1.8..6.0).contains(&s), "el tope: {s}");
+}

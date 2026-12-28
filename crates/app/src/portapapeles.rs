@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use calco_nucleo::{Elemento, MAX_IMAGEN, MAX_TEXTO, Nuevo};
+use calco_nucleo::{Elemento, Historial, MAX_IMAGEN, MAX_TEXTO, Nuevo, Tipo};
 use image::{DynamicImage, ImageFormat, RgbaImage, codecs::bmp::BmpDecoder};
 use windows_sys::{
     Win32::{
@@ -331,6 +331,29 @@ pub fn escribir(e: &Elemento) -> Result<()> {
         a.poner(*f, datos)?;
     }
     Ok(())
+}
+
+/// Copia un texto que hizo Calco y lo deja el primero de la lista. Quien escucha no lo registra
+/// otra vez, porque lleva la marca. Si no hay texto, no toca nada.
+pub fn copiar(texto: &str, h: &mut Historial, ahora: i64) -> Result<()> {
+    if texto.trim().is_empty() {
+        return Ok(());
+    }
+    // Primero a la lista: si el portapapeles está ocupado, el texto no se pierde.
+    h.agregar(Nuevo::Texto(texto.into()), ahora)?;
+    let e = Elemento {
+        id: 0,
+        tipo: Tipo::Texto,
+        texto: texto.into(),
+        html: None,
+        imagen: None,
+        miniatura: None,
+        medidas: None,
+        rutas: Vec::new(),
+        fijado: false,
+        copiado: ahora,
+    };
+    escribir(&e).context("El texto está en tu lista, pero no se pudo copiar")
 }
 
 /// Ventana invisible que solo recibe mensajes. Se destruye al soltarla.

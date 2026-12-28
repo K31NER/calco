@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context, Result};
 use calco_nucleo::{
     Ajustes, Elemento, MAX_TEXTO, Medio, Nuevo, Reposo, Salida, Tipo, en_la_web,
-    ia::{Paquete, Peticion, Respuesta},
+    ia::{Captura, Paquete, Peticion, Respuesta},
     idiomas::{VERSOR, destino},
 };
 use raw_window_handle::{
@@ -355,22 +355,27 @@ impl App {
         self.buscar_filee();
     }
 
-    /// Pregunta dónde guardar lo convertido, sin parar la ventana.
+    /// Pregunta dónde guardar lo convertido.
     fn elegir_carpeta(&self) {
+        self.elegir_carpeta_para("salida", "Dónde guardar lo convertido", self.salida().ok());
+    }
+
+    /// Pregunta por una carpeta para un ajuste, sin parar la ventana.
+    pub(super) fn elegir_carpeta_para(&self, clave: &'static str, titulo: &'static str, ahora: Option<PathBuf>) {
         let Some(h) = ventana::hwnd(self.ui.window()) else { return };
         let duena = Duena(h as isize);
-        let ahora = self.salida().ok().filter(|r| r.is_dir());
+        let ahora = ahora.filter(|r| r.is_dir());
         // Al ir a la otra ventana, esta no debe cerrarse.
         self.con_foco.set(false);
         thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title("Dónde guardar lo convertido").set_parent(&duena);
+            let mut d = rfd::FileDialog::new().set_title(titulo).set_parent(&duena);
             if let Some(r) = ahora {
                 d = d.set_directory(r);
             }
             let elegida = d.pick_folder();
             en_la_ventana(move |app| {
                 if let Some(r) = elegida {
-                    app.cambiar("salida", &r.to_string_lossy());
+                    app.cambiar(clave, &r.to_string_lossy());
                 }
             });
         });
@@ -534,7 +539,23 @@ impl App {
         self.ayudas.estado.replace(Estado::Bajando(t));
     }
 
+    /// La captura no se hace aquí, pero sus modelos se descargan como los demás.
+    pub(super) fn preparar_captura(&self, c: Captura) {
+        self.empezar(Trabajo {
+            elemento: 0,
+            clave: String::new(),
+            titulo: "Capturar audio",
+            haciendo: "Preparando",
+            peticion: Peticion::Capturar(c),
+            adjunto: Vec::new(),
+        });
+    }
+
     fn pensar(&self, t: Trabajo) {
+        if let Peticion::Capturar(c) = t.peticion {
+            self.quitar_ayuda();
+            return self.grabar(c);
+        }
         let detalle = if self.ayudas.ia.cargada() || t.peticion.paquetes().is_empty() {
             ""
         } else {

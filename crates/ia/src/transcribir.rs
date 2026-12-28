@@ -75,6 +75,12 @@ impl Whistle {
         juntar(&tramos(x, 30), avance, |t| Ok(self.tramo(t, idioma.as_deref())?.0))
     }
 
+    /// Un trozo suelto, de hasta 30 segundos; vacío si no se oye ninguna voz.
+    pub fn trozo(&self, x: &[f32], idioma: Option<&str>) -> Result<String> {
+        let idioma = idioma.map(CString::new).transpose()?;
+        Ok(self.tramo(x, idioma.as_deref())?.0)
+    }
+
     /// El idioma en el que se habla.
     pub fn idioma(&self, x: &[f32]) -> Result<String> {
         for t in tramos(x, 30).into_iter().take(4) {
@@ -122,6 +128,14 @@ impl Cohere {
     }
 
     pub fn transcribir(&mut self, x: &[f32], idioma: &str, avance: &mut dyn FnMut(f32)) -> Result<String> {
+        juntar(&tramos(x, 35), avance, |t| self.trozo(t, idioma))
+    }
+
+    /// Un trozo suelto, de hasta 35 segundos; vacío si no se oye ninguna voz.
+    pub fn trozo(&mut self, x: &[f32], idioma: &str) -> Result<String> {
+        if x.len() < HZ / 2 {
+            return Ok(String::new());
+        }
         let habla = format!("<|{idioma}|>");
         let inicio = [
             "▁",
@@ -138,7 +152,7 @@ impl Cohere {
         let ficha =
             |t: &str| self.palabras.token_to_id(t).map(i64::from).ok_or_else(|| anyhow!("Cohere no conoce {t}"));
         let inicio = inicio.into_iter().map(ficha).collect::<Result<Vec<_>>>()?;
-        juntar(&tramos(x, 35), avance, |t| if t.len() < HZ / 2 { Ok(String::new()) } else { self.tramo(t, &inicio) })
+        self.tramo(x, &inicio)
     }
 
     fn tramo(&mut self, x: &[f32], inicio: &[i64]) -> Result<String> {

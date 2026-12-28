@@ -40,6 +40,11 @@ transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo 
 - **Traducir como quieras**: Calco detecta el idioma y recuerda a cuál traduces. Si se equivoca, o quieres otro, cámbialo
   arriba del resultado y se traduce al momento. Español, inglés, alemán, francés, griego, italiano, neerlandés, polaco,
   portugués y rumano.
+- **Capturar audio**: pasa a texto lo que suena en el PC, tu micrófono o los dos. En *Portapapeles*, con un tope de 1, 3
+  o 5 minutos, el texto queda copiado al parar. En *Reunión* no hay tope, se puede pausar, y se va guardando en un archivo
+  `.md` con la hora; si escuchas los dos, separa lo que dices tú de lo que dicen los demás. Mientras graba siempre se ve
+  un indicador o un marcador. El sonido se procesa en tu equipo y no se guarda: solo queda el texto. **Avisa a los demás
+  antes de transcribir una conversación**: en muchos sitios la ley exige su permiso.
 - **Quitar el fondo** de una imagen, sin internet una vez descargado su modelo. Los logos y textos sobre fondo liso se
   recortan por color; las fotos, con un modelo pequeño que va bien si hay un motivo claro y falla en escenas confusas.
 - **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
