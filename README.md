@@ -36,8 +36,8 @@ image, transcribe audio, translate, read aloud or convert the file, **all on you
   (*Traer imagen* or *Traer audio*) saves it to the Calco folder in Downloads. Calco does not open that address until you
   click it.
 - **AI on your PC**: extracts the text from an image, transcribes audio, translates between Spanish and English, and reads
-  aloud. It runs in a separate process that starts when you use it and closes after 2, 5 or 15 minutes, giving all of its
-  memory back.
+  aloud. It runs in a separate process that starts when you use it and closes as soon as it finishes or after 2, 5 or 15
+  minutes, as you choose, giving all of its memory back.
 - **Background removal**, offline once its model is downloaded. Logos and text on a plain background are cut out by color;
   photos use a small model that does well with a clear subject and fails on cluttered scenes.
 - **Converter**: images, audio, HTML and documents to other formats with [Filee](https://github.com/KnifeLemon/Filee),
