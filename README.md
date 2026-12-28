@@ -124,7 +124,7 @@ why commands are not translated.
 | On disk | Size |
 |---|---|
 | Calco (`calco.exe` and `calco-ia.exe`) | 31 MB |
-| With the models for reading images, transcribing, translating and removing backgrounds | about 240 MB |
+| With the models for reading images, transcribing, translating and removing backgrounds | about 260 MB |
 | Filee, separate and optional | 402 MB |
 
 | In use | Peak memory | Time |
@@ -132,12 +132,12 @@ why commands are not translated.
 | Idle | 25 to 32 MB | no CPU use |
 | Image open | 44 MB | |
 | Playing audio | 33 MB more | |
-| Transcribing 10 s of audio | 66 MB more | 1.9 s |
+| Transcribing 10 s of audio | 98 MB more | 0.7 to 1.6 s |
 | Extracting the text from a screenshot | 204 MB more | 0.5 to 1.1 s |
 | Removing the background from a photo | 321 MB more | 0.2 to 0.4 s |
 | Translating a sentence | 309 MB more | 0.1 to 1.7 s |
 
-Measured on December 22, 2026 on a single PC. Figures marked "more" belong to the AI process, which closes on its own.
+Measured on December 22, 2026 on a single PC (transcription, on December 28). Figures marked "more" belong to the AI process, which closes on its own.
 
 ## How it is built
 

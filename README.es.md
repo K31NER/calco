@@ -35,7 +35,8 @@ transcribir un audio, traducir, leer en voz alta o convertir el archivo, **todo 
 - **De la web**: «Copiar imagen» funciona tal cual. Si copias la dirección de una imagen o de un audio, un botón (*Traer
   imagen* o *Traer audio*) lo guarda en la carpeta Calco de Descargas. Calco no abre esa dirección hasta que lo pulsas.
 - **IA en tu equipo**: saca el texto de una imagen, transcribe un audio, traduce entre español e inglés y lee en voz alta.
-  Corre en un proceso aparte que arranca al usarla y se cierra a los 2, 5 o 15 minutos, con lo que devuelve toda la memoria.
+  Corre en un proceso aparte que arranca al usarla y se cierra al terminar o a los 2, 5 o 15
+  minutos, según elijas, con lo que devuelve toda la memoria.
 - **Quitar el fondo** de una imagen, sin internet una vez descargado su modelo. Los logos y textos sobre fondo liso se
   recortan por color; las fotos, con un modelo pequeño que va bien si hay un motivo claro y falla en escenas confusas.
 - **Conversor**: imágenes, audio, HTML y documentos a otros formatos con [Filee](https://github.com/KnifeLemon/Filee), que
@@ -98,7 +99,8 @@ ISCC.exe instalador\calco.iss
 | Función | Modelo | Tamaño | Licencia |
 |---|---|---|---|
 | Imagen a texto | [OCRia-nano 1.5](https://huggingface.co/llamaindex/OCRia-nano) | 29 MB | [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE) |
-| Audio a texto | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB | Apache 2.0 |
+| Audio a texto | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | 34 MB por paquete de idiomas | GPL 3.0 |
+| Audio a texto (opcional) | [Whistle](https://huggingface.co/Cactus-Compute/whistle) | 18 MB | Apache 2.0 |
 | Audio a texto (opcional) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | unos 370 MB | Apache 2.0 |
 | Traducir | [VersorMT-EU10](https://huggingface.co/software-mansion/versorMT-EU10) | unos 140 MB | [Software Mansion AI](https://huggingface.co/software-mansion/versorMT-EU10/blob/main/LICENSE) |
 | Quitar el fondo | [U-2-Netp](https://huggingface.co/BritishWerewolf/U-2-Netp) | 5 MB | Apache 2.0 |
@@ -106,7 +108,7 @@ ISCC.exe instalador\calco.iss
 | Texto a voz (opcional) | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) | unos 400 MB | [OpenRAIL](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) |
 
 Cada uno se descarga la primera vez que se usa, avisando antes del tamaño, o se copia si otro programa ya lo tenía. Todos
-menos Whistle y las voces de Windows comparten ONNX Runtime, otros 15 MB.
+menos TinyASR, Whistle y las voces de Windows comparten ONNX Runtime, otros 15 MB.
 ONNX Runtime necesita [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), que muchos equipos ya tienen. Si esas funciones fallan en un
 Windows recién instalado, instálalo. El resto de Calco funciona sin él.
 
@@ -119,7 +121,7 @@ comandos no se traducen.
 | En disco | Tamaño |
 |---|---|
 | Calco (`calco.exe` y `calco-ia.exe`) | 31 MB |
-| Con los modelos de leer imágenes, transcribir, traducir y quitar el fondo | unos 240 MB |
+| Con los modelos de leer imágenes, transcribir, traducir y quitar el fondo | unos 260 MB |
 | Filee, aparte y opcional | 402 MB |
 
 | Al usarlo | Memoria máxima | Tiempo |
@@ -127,12 +129,12 @@ comandos no se traducen.
 | En reposo | 25 a 32 MB | sin gasto de procesador |
 | Imagen abierta | 44 MB | |
 | Oír un audio | 33 MB más | |
-| Transcribir 10 s de audio | 66 MB más | 1,9 s |
+| Transcribir 10 s de audio | 98 MB más | 0,7 a 1,6 s |
 | Sacar el texto de una captura | 204 MB más | 0,5 a 1,1 s |
 | Quitar el fondo de una foto | 321 MB más | 0,2 a 0,4 s |
 | Traducir una frase | 309 MB más | 0,1 a 1,7 s |
 
-Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del proceso de la IA, que se cierra solo.
+Medido el 22 de diciembre de 2026 en un solo equipo (transcribir, el 28). Lo que dice «más» es del proceso de la IA, que se cierra solo.
 
 ## Cómo está hecho
 
@@ -148,6 +150,7 @@ Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del
 | `crates/app` | `calco.exe`: la interfaz y todo lo que habla con Windows |
 | `crates/ia` | `calco-ia.exe`: el proceso de los modelos |
 | `crates/ocria` | El lector de imágenes de [LiteParse](https://github.com/run-llama/liteparse) (Apache 2.0), sin el resto |
+| `crates/tinyasr` | El reconocedor de voz de [TinyASR](https://github.com/dkaraush/tinyasr) (GPL 3.0), sin cambios |
 | `instalador` | Guion de Inno Setup y licencias de terceros |
 
 ## Créditos
@@ -157,11 +160,16 @@ Medido el 22 de diciembre de 2026 en un solo equipo. Lo que dice «más» es del
   que Software Mansion no ofrece ni respalda.
 - La lectura de imágenes usa [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano) y código de
   [LiteParse](https://github.com/run-llama/liteparse), los dos de LlamaIndex.
+- Transcribe con [TinyASR](https://github.com/dkaraush/tinyasr), de dkaraush y Telegram, que detecta la voz con
+  [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
 - Iconos de [Lucide](https://lucide.dev) y [Simple Icons](https://simpleicons.org).
 
 ## Licencia
 
-Calco es de código abierto con licencia [MIT](LICENSE). Lo que usa conserva la suya: `crates/ocria` es Apache 2.0, y los
+Calco es de código abierto con licencia [MIT](LICENSE). Lo que usa conserva la suya: `crates/ocria` es Apache 2.0 y
+`crates/tinyasr`, GPL 3.0. Como `calco-ia.exe` lleva TinyASR dentro, **ese programa se distribuye con la
+[GPL 3.0](crates/tinyasr/LICENSE)**; su código completo es este repositorio en la etiqueta de cada versión. `calco.exe` no
+lo contiene y sigue siendo MIT. Los
 modelos, que se descargan aparte, tienen sus propias condiciones. Revísalas antes de usar Calco en el trabajo: OCRia-nano
 y VersorMT-EU10 limitan el uso comercial de las organizaciones que superan ciertos ingresos o financiación.
 

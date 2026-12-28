@@ -399,8 +399,8 @@ export component Menu inherits Rectangle {
     function mostrar() {
         zona.content-y = clamp(
             zona.content-y,
-            zona.height - (root.marcada + 1) * root.renglon,
-            -root.marcada * root.renglon);
+            -root.marcada * root.renglon,
+            zona.height - (root.marcada + 1) * root.renglon);
     }
     function marcar(i: int) {
         root.marcada = i;
