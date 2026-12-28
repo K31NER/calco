@@ -4,6 +4,7 @@
 //! solo mandan avisos con [`en_la_ventana`].
 
 mod ayudas;
+mod captura;
 mod carpetas;
 mod medios;
 mod visor;
@@ -94,6 +95,7 @@ pub struct App {
     pendiente_hoja: RefCell<carpetas::Pendiente>,
     ayudas: ayudas::Ayudas,
     medios: medios::Medios,
+    captura: captura::Captura,
     vigia: RefCell<Option<Vigia>>,
     escucha: RefCell<Option<Escucha>>,
     destino: Cell<Destino>,
@@ -139,6 +141,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
         pendiente_hoja: RefCell::default(),
         ayudas,
         medios,
+        captura: captura::Captura::default(),
         vigia: RefCell::default(),
         escucha: RefCell::default(),
         destino: Cell::default(),
@@ -162,6 +165,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.conectar_carpetas();
     app.conectar_ayudas();
     app.conectar_medios();
+    app.conectar_captura();
     let _frente = pegar::recordar_frente();
     APP.set(Some(app.clone()));
 
@@ -189,6 +193,7 @@ pub fn correr(lugares: Lugares) -> Result<()> {
     app.ayudas.cancelar();
     app.callar();
     app.cerrar_visor();
+    app.acabar_captura(Duration::from_secs(5));
     APP.take();
     Ok(())
 }
@@ -416,6 +421,9 @@ impl App {
         self.vista.poner_ajustes(&nuevos);
         self.vista.vestir(&nuevos);
         self.ayudas.reposar(nuevos.reposo);
+        if clave.starts_with("captura-") {
+            self.poner_nombre_libre();
+        }
         if clave == "arranque" {
             self.poner_arranque(true);
         }

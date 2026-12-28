@@ -196,6 +196,14 @@ impl Reunion {
         }
     }
 
+    /// Se acabó. Devuelve cuándo: si estaba en pausa, al empezar esa pausa, que ya no se anota.
+    pub fn parar(&mut self, a: Momento) -> Momento {
+        match self.pausas.pop_if(|p| p.1.is_none()) {
+            Some((desde, _)) => desde,
+            None => a,
+        }
+    }
+
     /// El archivo entero, en Markdown.
     pub fn texto(&self, ahora: Momento) -> String {
         const MESES: [&str; 12] = [
@@ -418,6 +426,11 @@ mod tests {
         // La hora tras dos pausas: lo dicho a los 5 minutos de grabar.
         r.oir(otros(5 * MIN, "Hola."));
         assert!(r.texto(a(17, 40)).ends_with("## 16:43\n\nHola.\n"));
+        // Parar en pausa: ni esa pausa se anota ni ese rato cuenta.
+        r.pausar(a(16, 50));
+        let fin = r.parar(a(17, 40));
+        assert_eq!((fin, r.parar(a(17, 40))), (a(16, 50), a(17, 40)));
+        assert!(r.texto(fin).ends_with("Hola.\n") && r.texto(fin).contains("Duración: 12 min."));
         assert_eq!(duracion(59_999) + &duracion(120 * MIN), "menos de 1 min2 h");
     }
 }

@@ -109,6 +109,13 @@ pub fn pegar_en(d: Destino) -> Resultado {
     if n as usize == teclas.len() { Resultado::Pegado } else { Resultado::SoloCopiado }
 }
 
+/// Devuelve el foco a `d`, sin pegar nada. También con Calco todavía al frente.
+pub fn volver(d: Destino) {
+    if !d.0.is_null() && unsafe { IsWindow(d.0) != 0 && IsIconic(d.0) == 0 } {
+        poner_delante(d.0);
+    }
+}
+
 /// Trae una ventana al frente y espera a que lo esté.
 pub(crate) fn poner_delante(h: HWND) -> bool {
     let limite = Instant::now() + Duration::from_millis(300);

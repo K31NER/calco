@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use calco_nucleo::Tamano;
+use calco_nucleo::{Tamano, captura::Momento};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, POINT, RECT},
     Graphics::Gdi::*,
@@ -257,6 +257,19 @@ pub fn fecha() -> String {
         let mut t = std::mem::zeroed();
         GetLocalTime(&mut t);
         format!("{}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    }
+}
+
+/// Este instante, con la fecha y la hora de aquí.
+pub fn momento() -> Momento {
+    unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        Momento {
+            fecha: (t.wYear, t.wMonth as u8, t.wDay as u8),
+            hora: (t.wHour as u8, t.wMinute as u8),
+            ms: ahora() as u64,
+        }
     }
 }
 
