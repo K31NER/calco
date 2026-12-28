@@ -2,6 +2,7 @@
 
 mod ajustes;
 mod archivo;
+pub mod captura;
 mod guardados;
 mod historial;
 pub mod ia;

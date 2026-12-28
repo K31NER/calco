@@ -7,7 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::idiomas::{self, Idioma};
+use crate::{
+    captura::{Escucha, Frase},
+    idiomas::{self, Idioma},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -43,6 +46,15 @@ pub enum Voz {
     #[default]
     Windows,
     Supertonic,
+}
+
+/// Pasar a texto lo que suena, hasta que se diga `Parar` o se llegue al tope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Captura {
+    pub escucha: Escucha,
+    pub con: Transcriptor,
+    pub idioma: Option<String>,
+    pub tope_s: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +93,11 @@ pub enum Peticion {
         ruta: PathBuf,
         desde: f32,
     },
+    Capturar(Captura),
+    /// Estas tres van durante una captura y no tienen respuesta propia.
+    Pausar,
+    Reanudar,
+    Parar,
 }
 
 impl Peticion {
@@ -103,6 +120,10 @@ impl Peticion {
             Peticion::Escuchar { con: Voz::Supertonic, .. } => vec![Motor, Supertonic],
             Peticion::QuitarFondo { .. } => vec![Motor, Fondo],
             Peticion::Bajar { paquetes } => paquetes.clone(),
+            Peticion::Capturar(c) => {
+                Peticion::Transcribir { ruta: PathBuf::new(), con: c.con, idioma: c.idioma.clone() }.paquetes()
+            }
+            Peticion::Pausar | Peticion::Reanudar | Peticion::Parar => vec![],
         }
     }
 }
@@ -116,6 +137,19 @@ pub enum Respuesta {
     /// Terminó y no hay nada que enseñar.
     Hecho,
     Fallo(String),
+    /// Ya se está grabando, aunque el modelo siga cargando.
+    Grabando,
+    /// Algo que se acaba de entender.
+    Oido(Frase),
+    /// Algo va mal, pero la captura sigue.
+    Aviso(String),
+}
+
+impl Respuesta {
+    /// Después de esta no llega nada más de ese pedido.
+    pub fn es_final(&self) -> bool {
+        matches!(self, Respuesta::Texto(_) | Respuesta::Hecho | Respuesta::Fallo(_))
+    }
 }
 
 /// Lo que cabe en una imagen de petición; evita reservar memoria por un número absurdo.
@@ -275,6 +309,44 @@ mod tests {
         assert_eq!(recibir(&mut de).unwrap(), Some((Peticion::SacarTexto, b"\n{png}\n".to_vec())));
         assert_eq!(recibir(&mut de).unwrap(), Some((t, Vec::new())));
         assert_eq!(recibir::<Peticion>(&mut de).unwrap(), None);
+    }
+
+    #[test]
+    fn los_de_la_captura_tambien() {
+        use crate::captura::Quien;
+        let con = |idioma: Option<&str>, con| {
+            Peticion::Capturar(Captura {
+                escucha: Escucha::Ambos,
+                con,
+                idioma: idioma.map(Into::into),
+                tope_s: Some(300),
+            })
+        };
+        let mut cable = Vec::new();
+        let pedidas = [con(Some("es"), Transcriptor::Tiny), Peticion::Pausar, Peticion::Reanudar, Peticion::Parar];
+        for p in &pedidas {
+            enviar(&mut cable, p, &[]).unwrap();
+        }
+        let mut de = BufReader::new(&cable[..]);
+        for p in pedidas {
+            assert_eq!(recibir(&mut de).unwrap(), Some((p, vec![])));
+        }
+        let mut cable = Vec::new();
+        let f = Frase { quien: Quien::Microfono, inicio_ms: 1_234, texto: "¿Sí?".into() };
+        let dichas = [Respuesta::Grabando, Respuesta::Oido(f), Respuesta::Aviso("ñ".into())];
+        for r in &dichas {
+            assert!(!r.es_final());
+            enviar(&mut cable, r, &[]).unwrap();
+        }
+        let mut de = BufReader::new(&cable[..]);
+        for r in dichas {
+            assert_eq!(recibir(&mut de).unwrap(), Some((r, vec![])));
+        }
+        // Los mismos modelos que para transcribir un archivo.
+        use Paquete::*;
+        assert_eq!(con(Some("es"), Transcriptor::Tiny).paquetes(), [TinyComun, idiomas::paquete_de("es").unwrap()]);
+        assert_eq!(con(None, Transcriptor::Cohere).paquetes(), [Motor, Whistle, Cohere]);
+        assert_eq!(Peticion::Parar.paquetes(), []);
     }
 
     #[test]
